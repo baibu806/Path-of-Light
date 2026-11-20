@@ -10,3 +10,7 @@ __pycache__/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# 本地导出成品与导出配置（不入库）
+build/
+export_presets.cfg

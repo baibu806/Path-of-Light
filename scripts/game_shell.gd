@@ -67,6 +67,8 @@ func _ready() -> void:
 			save_root.visible = true
 			_refresh_save_slots()
 			_capture_shell.call_deferred("save_slots_screen.png")
+		elif argument == "--autostart-game":
+			_start_game({})
 
 
 func _panel_style(fill: Color, border: Color, radius := 10) -> StyleBoxFlat:

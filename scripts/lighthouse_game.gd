@@ -810,9 +810,13 @@ func _load_expanded_floor(repaired: bool) -> void:
 		var entry: Dictionary = entries[entry_index]
 		var object_id := str(entry.id)
 		var texture_path := _independent_prop_path(floor_id, object_id)
-		var source_image := Image.load_from_file(ProjectSettings.globalize_path(texture_path))
-		assert(not source_image.is_empty(), texture_path)
-		var texture := ImageTexture.create_from_image(source_image)
+		# 必须通过资源系统 load() 读取：导出（尤其单文件内嵌）后图片位于 pck 内，
+		# 磁盘上不存在，Image.load_from_file(globalize_path()) 会失败。
+		var texture: Texture2D = load(texture_path)
+		if texture == null:
+			push_error("独立道具纹理缺失，已跳过: " + texture_path)
+			continue
+		assert(texture != null, texture_path)
 		var rect: Array = placements[entry_index]
 		var target_rect := Rect2(
 			Vector2(float(rect[0]), float(rect[1])),
