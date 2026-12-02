@@ -391,6 +391,39 @@ func _native_box(center: Vector2, dimensions: Vector2, color: Color) -> void:
 	draw_rect(Rect2(position - dimensions * _scale() * 0.5, dimensions * _scale()), color, true)
 
 
+# 柔和羽化圆：中心不透明，边缘平滑渐变到透明，避免硬边色块。
+func _soft_circle(center: Vector2, radius: float, color: Color, segments: int = 48) -> void:
+	if radius <= 0.0:
+		return
+	var feather := radius * 0.42
+	var inner_radius := maxf(radius - feather, 0.0)
+	var core_color := Color(color.r, color.g, color.b, color.a)
+	draw_circle(center, inner_radius, core_color)
+	var ring_color := Color(color.r, color.g, color.b, 0.0)
+	for i in range(segments):
+		var angle_a := TAU * float(i) / segments
+		var angle_b := TAU * float(i + 1) / segments
+		var dir_a := Vector2(cos(angle_a), sin(angle_a))
+		var dir_b := Vector2(cos(angle_b), sin(angle_b))
+		draw_primitive(
+			PackedVector2Array([
+				center + dir_a * inner_radius,
+				center + dir_b * inner_radius,
+				center + dir_b * radius,
+				center + dir_a * radius
+			]),
+			PackedColorArray([core_color, core_color, ring_color, ring_color]),
+			PackedVector2Array(), null)
+
+
+# 柔和羽化椭圆：通过绘制变换实现不等比缩放与旋转，用于贴合管道/设备的长形修补。
+func _soft_ellipse(center: Vector2, radius_x: float, radius_y: float, color: Color, rotation: float = 0.0) -> void:
+	var r := maxf(radius_x, radius_y)
+	draw_set_transform(center, rotation, Vector2(radius_x / r, radius_y / r))
+	_soft_circle(Vector2.ZERO, r, color)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
 func _draw_native_beam(start: Vector2, finish: Vector2, strength := 1.0) -> void:
 	var a := _panel_point([start.x, start.y])
 	var b := _panel_point([finish.x, finish.y])
@@ -407,15 +440,19 @@ func _draw_physical_state() -> void:
 				var leaks := [Vector2(625, 315), Vector2(430, 325), Vector2(245, 325)]
 				for index in range(leaks.size()):
 					if interaction.is_step_done(index):
-						_native_box(leaks[index], Vector2(57, 26), Color("253c48"))
+						# 暖铜色金属补片（管箍/焊痕），羽化贴合管道，替代冷灰硬方块。
+						var patch_center := _panel_point([leaks[index].x, leaks[index].y])
+						_soft_ellipse(patch_center, 36.0 * _scale(), 17.0 * _scale(), Color("c98a4b", 0.82))
 			elif task_id == 1:
 				var pipe_gaps := [Vector2(435, 215), Vector2(425, 340), Vector2(490, 545)]
 				var pipe_sizes := [Vector2(111, 56), Vector2(100, 92), Vector2(113, 62)]
 				for index in range(3):
+					var gap_center := _panel_point([pipe_gaps[index].x, pipe_gaps[index].y])
 					if not interaction.is_step_done(index):
-						_native_box(pipe_gaps[index], pipe_sizes[index], Color("102231"))
+						_soft_ellipse(gap_center, pipe_sizes[index].x * 0.5 * _scale(), pipe_sizes[index].y * 0.5 * _scale(), Color("213a4a", 0.7))
 					else:
-						_native_box(Vector2(245, 235 + index * 110), Vector2(108, 90), Color("142a3c"))
+						var tray_center := _panel_point([245.0, 235.0 + index * 110.0])
+						_soft_ellipse(tray_center, 54.0 * _scale(), 45.0 * _scale(), Color("213a4a", 0.6))
 			elif task_id == 2:
 				_draw_gauge_state(Vector2(600, 245), float(interaction.values[1]), 68.0)
 		2:
@@ -423,14 +460,17 @@ func _draw_physical_state() -> void:
 				var boxes := [Vector2(270, 285), Vector2(355, 325), Vector2(445, 395)]
 				for index in range(1, 3):
 					if interaction.is_step_done(index):
-						_native_box(boxes[index], Vector2(44, 38), Color("293947"))
+						# 柔和暖白柔光表示已擦干，羽化贴合设备。
+						var dry_center := _panel_point([boxes[index].x, boxes[index].y])
+						_soft_ellipse(dry_center, 28.0 * _scale(), 24.0 * _scale(), Color("f0e6d2", 0.7))
 			elif task_id == 1:
 				var electrical_parts := [Vector2(440, 265), Vector2(450, 350), Vector2(365, 435)]
 				for index in range(3):
+					var part_center := _panel_point([electrical_parts[index].x, electrical_parts[index].y])
 					if not interaction.is_step_done(index):
-						_native_box(electrical_parts[index], Vector2(62, 88), Color("112638"))
+						_soft_ellipse(part_center, 31.0 * _scale(), 44.0 * _scale(), Color("213a4a", 0.7))
 					else:
-						draw_circle(source_point(index), 36.0 * _scale(), Color("102333"))
+						_soft_circle(source_point(index), 36.0 * _scale(), Color("213a4a", 0.55))
 			elif task_id == 2:
 				_draw_gauge_state(Vector2(380, 260), float(interaction.values[0]), 72.0)
 		3:
@@ -438,7 +478,8 @@ func _draw_physical_state() -> void:
 				for index in range(3):
 					if interaction.is_step_done(index):
 						var place := hotspot(index)
-						draw_circle(place, 30.0 * _scale(), Color("36494f"))
+						# 柔和暖金微光表示检查正常，羽化无硬边。
+						_soft_circle(place, 30.0 * _scale(), Color("e8c078", 0.66))
 			elif task_id == 2:
 				_draw_gauge_state(Vector2(395, 505), interaction.angle / 3.6, 75.0)
 		4:
@@ -446,8 +487,8 @@ func _draw_physical_state() -> void:
 				for index in range(4):
 					if interaction.is_step_done(index):
 						var place := hotspot(index)
-						draw_circle(place, 48.0 * _scale(), Color(0.48, 0.70, 0.80, 0.75))
-						draw_arc(place, 40.0 * _scale(), -2.2, 0.6, 24, Color("e3f8ff"), 3.0 * _scale())
+						# 柔和羽化的浅蓝高光，模拟擦亮的镜面，无硬边。
+						_soft_circle(place, 46.0 * _scale(), Color("9fd8ef", 0.55))
 			elif task_id == 1:
 				for index in range(3):
 					if interaction.is_step_done(index):
@@ -470,12 +511,10 @@ func _draw_gauge_state(center_native: Vector2, value: float, target: float) -> v
 
 func _draw_focus_state() -> void:
 	if task_id == 0:
-		_native_box(Vector2(365, 267), Vector2(380, 18), Color("182939"))
 		var horizontal := float(interaction.values[0])
 		var vertical := float(interaction.values[1])
 		_draw_native_beam(Vector2(150, 267), Vector2(545, 267 + (67.0 - vertical) * 0.58), 0.35 + horizontal / 150.0)
 	elif task_id == 1:
-		_native_box(Vector2(365, 290), Vector2(540, 18), Color("182939"))
 		var deviation := (58.0 - float(interaction.values[0])) * 0.7
 		_draw_native_beam(Vector2(105, 290), Vector2(355, 290 + deviation), 0.7)
 		_draw_native_beam(Vector2(355, 290 + deviation), Vector2(625, 290 + deviation * 0.2), 0.45 + float(interaction.values[1]) / 180.0)
@@ -493,7 +532,7 @@ func _draw_lighthouse_state() -> void:
 	elif task_id == 1:
 		var lamp := _panel_point([300, 205])
 		var completed: int = interaction.completed_count()
-		draw_circle(lamp, (16.0 + completed * 6.0) * _scale(), Color(1.0, 0.75, 0.33, 0.11 + completed * 0.06))
+		_soft_circle(lamp, (18.0 + completed * 6.0) * _scale(), Color(1.0, 0.78, 0.38, 0.14 + completed * 0.05))
 	elif task_id == 2:
 		_draw_gauge_state(Vector2(325, 250), interaction.angle / 3.6, 12.5)
 	else:
@@ -521,26 +560,24 @@ func _draw_gear_installation_state() -> void:
 func _draw_lens_installation_state() -> void:
 	var lens_widths := [45.0, 32.0, 54.0]
 	var lens_height := 150.0
-	var dark_stone := Color("102333")
 	for index in range(3):
 		var destination := hotspot(index)
+		var half_width: float = lens_widths[index] * _scale() * 0.5
+		var half_height := lens_height * _scale() * 0.5
 		if not interaction.is_step_done(index):
-			var half_width: float = lens_widths[index] * _scale() * 0.5
-			var half_height := lens_height * _scale() * 0.5
-			var cavity := Rect2(destination - Vector2(half_width, half_height), Vector2(half_width * 2.0, half_height))
-			draw_rect(cavity, dark_stone, true)
+			# 柔和羽化的暗化空槽，保留金属卡槽边框，无硬边。
+			_soft_ellipse(destination, half_width, half_height, Color("1a3242", 0.6))
 			draw_line(destination + Vector2(-half_width, -half_height), destination + Vector2(-half_width, half_height), Color("7f5b27"), 3.0 * _scale())
 			draw_line(destination + Vector2(half_width, -half_height), destination + Vector2(half_width, half_height), Color("a87739"), 3.0 * _scale())
 		else:
+			# 取走镜片后托盘柔和暗化。
 			var tray := source_point(index)
-			var tray_cover := Rect2(tray - Vector2(21, 51) * _scale(), Vector2(42, 102) * _scale())
-			draw_rect(tray_cover, Color("102333"), true)
+			_soft_circle(tray, 48.0 * _scale(), Color("1a3242", 0.55))
 	var beam_y := _panel_point([0, 300]).y
 	var beam_start := _panel_point([145, 300]).x
-	var beam_end := _panel_point([650, 300]).x
-	draw_line(Vector2(beam_start, beam_y), Vector2(beam_end, beam_y), Color("102333"), 10.0 * _scale())
 	var reached: float = [175.0, 340.0, 510.0, 650.0][clampi(interaction.completed_count(), 0, 3)]
 	var light_end := _panel_point([reached, 300.0]).x
+	# 仅用暖金色光表达光路，不再画深色硬基线。
 	draw_line(Vector2(beam_start, beam_y), Vector2(light_end, beam_y), Color("f9ce72"), 5.0 * _scale())
 	draw_line(Vector2(beam_start, beam_y), Vector2(light_end, beam_y), Color("fff4bd"), 2.0 * _scale())
 
@@ -607,14 +644,16 @@ func _draw_sequence_material_changes(completed: int) -> void:
 	var gap := _panel_point([535, 475])
 	var unit := _scale()
 	if completed >= 1:
-		draw_rect(Rect2(gap + Vector2(-33, -27) * unit, Vector2(66, 54) * unit), Color("536473"), true)
+		# 柔和暖灰柔光表示初步填补，羽化无硬边。
+		_soft_ellipse(gap, 33.0 * unit, 27.0 * unit, Color("b8b0a4", 0.66))
 		draw_line(gap + Vector2(-30, 5) * unit, gap + Vector2(28, 5) * unit, Color("adb9b8"), 3 * unit)
 	if completed >= 2:
 		var scrape := _panel_point([485, 428])
 		draw_arc(scrape, 34 * unit, PI * 0.15, PI * 1.55, 22, Color("d8c6a4"), 5 * unit)
 		draw_line(scrape + Vector2(-26, 11) * unit, scrape + Vector2(26, -14) * unit, Color("8dabb2"), 4 * unit)
 	if completed >= 3:
-		draw_rect(Rect2(gap + Vector2(-30, -24) * unit, Vector2(60, 48) * unit), Color("768180"), true)
+		# 砂浆色柔光表示填补完成，与石料一体。
+		_soft_ellipse(gap, 30.0 * unit, 24.0 * unit, Color("c9bfa8", 0.6))
 	if completed >= 4:
 		draw_rect(Rect2(gap + Vector2(-31, -25) * unit, Vector2(62, 50) * unit), Color("a69670"), false, 6 * unit)
 
