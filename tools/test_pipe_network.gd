@@ -10,15 +10,17 @@ func run() -> void:
 	puzzle.reset()
 	assert(puzzle.pipe_textures.size() == 4)
 	assert(not puzzle.inspect_network().success)
-	_place(puzzle, 1, Vector2i(0, 0), 1)
-	_place(puzzle, 1, Vector2i(2, 0), 2)
+	# 智能朝向：放下弯管即自动对准接口，无需手动旋转。
+	_place(puzzle, 1, Vector2i(0, 0), 0)
+	_place(puzzle, 1, Vector2i(2, 0), 0)
 	assert(puzzle.inspect_network().success)
-	_click(puzzle, Vector2(660, 660), MOUSE_BUTTON_RIGHT)
-	assert(puzzle.inspect_network().success)
-	_click(puzzle, Vector2(322, 257), MOUSE_BUTTON_RIGHT)
+	var left_destination := Vector2(270, 205) + Vector2(Vector2i(0, 0)) * 105 + Vector2(52, 52)
+	# 手动右键旋转仍然可用：转一次会破坏对接。
+	_click(puzzle, left_destination, MOUSE_BUTTON_RIGHT)
 	assert(not puzzle.inspect_network().success)
+	# 再转三次回到正确朝向。
 	for i in range(3):
-		_click(puzzle, Vector2(322, 257), MOUSE_BUTTON_RIGHT)
+		_click(puzzle, left_destination, MOUSE_BUTTON_RIGHT)
 	assert(puzzle.inspect_network().success)
 	_click(puzzle, Vector2(410, 608), MOUSE_BUTTON_LEFT)
 	assert(puzzle.complete)

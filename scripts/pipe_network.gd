@@ -60,6 +60,29 @@ func _cell(p: Vector2) -> Vector2i:
 func _rotate(mask: int) -> int:
 	return ((mask << 1) | (mask >> 3)) & 15
 
+# 放下管件时，自动挑选与相邻已装管道对接最多、悬空开口最少的朝向。
+func _best_orientation(cell: Vector2i, base_mask: int) -> int:
+	var best_mask := base_mask
+	var best_metric := -999
+	var current := base_mask
+	for turn in range(4):
+		var score := 0
+		var open_count := 0
+		for d in range(4):
+			if (current & (1 << d)) == 0:
+				continue
+			open_count += 1
+			var neighbor: Vector2i = cell + DIRECTIONS[d]
+			if pieces.has(neighbor) and (int(pieces[neighbor]) & (1 << ((d + 2) % 4))) != 0:
+				score += 1
+		# 对接数权重最高，其次尽量减少悬空开口。
+		var metric := score * 10 - open_count
+		if metric > best_metric:
+			best_metric = metric
+			best_mask = current
+		current = _rotate(current)
+	return best_mask
+
 func _gui_input(event: InputEvent) -> void:
 	if complete:
 		return
@@ -101,8 +124,10 @@ func _gui_input(event: InputEvent) -> void:
 	elif dragging:
 		dragging = false
 		if c.x >= 0:
-			pieces[c] = selected
+			# 自动旋转到对接最佳的朝向，降低新手旋转门槛。
+			pieces[c] = _best_orientation(c, selected)
 			testing = false
+			message = "管件已就位，接口会自动对准；右键仍可手动旋转。"
 		selected = -1
 		queue_redraw()
 	if not event.pressed and Rect2(256, 579, 310, 60).has_point(p):
@@ -117,8 +142,28 @@ func check_network() -> void:
 		queue_redraw()
 		solved.emit()
 	else:
-		message = "水流未到出口或接口漏水，再检查管路。"
+		message = _diagnose()
 		queue_redraw()
+
+# 针对失败情况给出可操作的具体提示。
+func _diagnose() -> String:
+	for gap in GAPS:
+		if not pieces.has(gap):
+			return "还有断口没有安装管件，先把两个断口都补上。"
+	for gap in GAPS:
+		var m := int(pieces[gap])
+		var bits := 0
+		for d in range(4):
+			if (m & (1 << d)) != 0:
+				bits += 1
+		if bits == 1:
+			return "堵头会封死管路，断口处请改用弯管接通两侧。"
+		if bits == 3:
+			return "三通带有多余开口会漏水，这里只需弯管接通两侧。"
+		if bits == 2 and (m == 10 or m == 5):
+			return "直管无法转弯对接，断口处请改用弯管。"
+	# 管件类型正确但朝向没对上。
+	return "有接口方向没对上，右键旋转管件，让接口对准相邻管道。"
 
 func inspect_network() -> Dictionary:
 	var start := Vector2i(0, 1)
