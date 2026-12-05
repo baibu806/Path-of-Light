@@ -1599,6 +1599,12 @@ func _show_knowledge_card() -> void:
 
 func _close_medal() -> void:
 	medal_overlay.hide()
+	# 维修日志：记录本层已完成，并把当前层推进到下一层
+	var current_floor_num := floor_index + 1
+	if current_floor_num not in GameData.completed_levels:
+		GameData.completed_levels.append(current_floor_num)
+	if current_floor_num < floors.size():
+		GameData.current_level = current_floor_num + 1
 	working = false
 	if floor_index < floors.size() - 1:
 		_load_floor(floor_index + 1, "from_below")
@@ -1663,6 +1669,12 @@ func import_state(state: Dictionary) -> void:
 		if incoming is Array and incoming.size() == floors.size():
 			set(key, incoming.duplicate())
 	_sync_progress()
+	# 恢复维修日志：重建已完成楼层，并把当前层定位到存档所在层
+	GameData.completed_levels.clear()
+	for floor in range(floors.size()):
+		if _floor_complete(floor):
+			GameData.completed_levels.append(floor + 1)
+	GameData.current_level = clampi(int(state.get("floor_index", 0)), 0, floors.size() - 1) + 1
 	_load_floor(clampi(int(state.get("floor_index", 0)), 0, floors.size() - 1))
 
 

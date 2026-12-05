@@ -447,6 +447,9 @@ func _continue_game() -> void:
 
 
 func _start_game(state: Dictionary) -> void:
+	if state.is_empty():
+		# 新游戏：清空上一局残留的维修日志
+		GameData.reset_log()
 	if is_instance_valid(game):
 		game.queue_free()
 	game = GAME_SCENE.instantiate()
@@ -574,3 +577,11 @@ func _capture_shell(filename: String) -> void:
 	var image := get_viewport().get_texture().get_image()
 	image.save_png("res://docs/" + filename)
 	get_tree().quit()
+
+
+func _on_texture_button_pressed() -> void:
+	# 切换日志面板的显示/隐藏
+	$RepairLogPanel.visible = not $RepairLogPanel.visible
+	# 打开时刷新里面的文字
+	if $RepairLogPanel.visible:
+		$RepairLogPanel.refresh_log()
