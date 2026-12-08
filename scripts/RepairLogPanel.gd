@@ -90,13 +90,50 @@ func refresh_log():
 		right_text.add_theme_font_override("normal_font", MY_FONT)
 		
 		# 右页显示维修记录和知识点
-		right_text.text = "【今日维修】\n" + data["repair"] + "\n\n【今日小知识】\n" + data["knowledge"] + "\n"
+		var record_text: String = "【今日维修】\n" + data["repair"] + "\n"
+		if level == 7 and not GameData.top_floor_record.is_empty():
+			record_text += _top_record_text()
+		record_text += "\n【今日小知识】\n" + data["knowledge"] + "\n"
+		right_text.text = record_text
 		right_vbox.add_child(right_text)
 		
 		# 底下加个分隔
 		var spacer = Control.new()
 		spacer.custom_minimum_size.y = 20
 		right_vbox.add_child(spacer)
+
+
+func _top_record_text() -> String:
+	var rec: Dictionary = GameData.top_floor_record
+	var out := "\n【本次结论】\n"
+	if bool(rec.get("perfect", false)):
+		out += "完美通关：全塔巡检全绿，各项参数均在最优区间。\n"
+	else:
+		out += "普通通关：船只安全返航。\n"
+		if bool(rec.get("flaw", false)):
+			out += "黄色隐患备注：下层设备存在小瑕疵，灯光存在不稳定现象。\n"
+		if bool(rec.get("drift", false)):
+			out += "本次点灯存在光束漂移扰动。\n"
+	var params: Variant = rec.get("params", {})
+	if params is Dictionary and not (params as Dictionary).is_empty():
+		var p: Dictionary = params
+		out += "\n【塔顶观测笔记】\n"
+		var blocks: Array = p.get("blocks", [])
+		var idx := 1
+		for b in blocks:
+			var label := ""
+			match str(b.type):
+				"short":
+					label = "短闪"
+				"long":
+					label = "长闪"
+				"gap":
+					label = "暗间隔"
+			out += "闪光块%d（%s）：%.1f 秒\n" % [idx, label, float(b.duration)]
+			idx += 1
+		out += "配重档位：%.1f\n" % float(p.get("weight", 0.0))
+		out += "光束抖动等级：%.2f\n" % float(p.get("shake", 0.0))
+	return out
 
 
 # ================= 右上角金属风关闭按钮 =================

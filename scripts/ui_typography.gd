@@ -30,4 +30,16 @@ static func button(control: Control, size: int) -> void:
 
 static func story(control: Control, size: int) -> void:
 	control.add_theme_font_override("font", STORY)
-	control.add_theme_font_size_override("font_size", size)
+
+
+# 自绘 draw_string 用：返回对应字体对象（字号需在 draw_string 末尾单独传入）
+static func body_font(_size: int) -> Font:
+	return SANS_REGULAR
+
+
+static func heading_font(_size: int) -> Font:
+	return SANS_BOLD
+
+
+static func display_font(_size: int) -> Font:
+	return SERIF_DISPLAY

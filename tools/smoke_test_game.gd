@@ -64,6 +64,9 @@ func run() -> void:
 
 	for floor_index in range(7):
 		game._load_floor(floor_index)
+		if floor_index == 6:
+			_smoke_top_floor(game)
+			continue
 		assert(game.background.texture != null)
 		assert(game.background.texture.resource_path.contains("/revisions/floor_"))
 		assert(game.level_root.get_meta("expanded_scene", false))
@@ -151,6 +154,22 @@ func run() -> void:
 	game.free()
 	await process_frame
 	quit()
+
+
+func _smoke_top_floor(game: Node2D) -> void:
+	# 两个物理点位：可行走、从入口可达
+	for spot in game.spacious_geometry.floors[6].service:
+		var p: Vector2 = game._vector_from_array(spot)
+		assert(game._walkable(p), "Top floor point blocked: %s" % [spot])
+		assert(_reachable(game, p, 100.0), "Top floor point unreachable: %s" % [spot])
+	# 打开控制台：working 锁定、角色静止
+	game.player.position = game._vector_from_array(game.spacious_geometry.floors[6].service[0])
+	game._open_top_console(0)
+	assert(game.top_console.visible and game.working)
+	assert(game.top_console.tabs.size() == 4)
+	# 关闭后恢复移动
+	game._on_top_console_closed()
+	assert(not game.top_console.visible and not game.working)
 
 
 func _solve_interaction(interaction: Control, art: Control) -> void:

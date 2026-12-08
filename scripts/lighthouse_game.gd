@@ -9,6 +9,8 @@ const REPAIR_INTERACTION := preload("res://scripts/repair_interaction.gd")
 const REPAIR_ART_OVERLAY := preload("res://scripts/repair_art_overlay.gd")
 const PARTIAL_REPAIR_SHADER := preload("res://shaders/partial_floor_repair.gdshader")
 const UI := preload("res://scripts/ui_typography.gd")
+const TOP_FLOOR_CONSOLE := preload("res://scripts/top_floor/top_floor_console.gd")
+const TOP_FLOOR_CONFIG := preload("res://scripts/top_floor/top_floor_config.gd")
 const UI_ROOT := "res://assets/ui/Global/"
 const GAMEPLAY_MUSIC_PATH := "res://assets/audio/music/ruins_light_gameplay_suno_v1.wav"
 const VIEW_SIZE := Vector2(1536.0, 1024.0)
@@ -156,6 +158,8 @@ var challenge_art: TextureRect
 var challenge_art_overlay: Control
 var challenge_close_button: TextureButton
 var repair_interaction: Control
+var top_console: Control
+var top_console_armed := true
 var challenge_idle_seconds := 0.0
 var challenge_error_seconds := 0.0
 var medal_overlay: Control
@@ -194,6 +198,8 @@ func _ready() -> void:
 	_build_hud()
 	_load_floor(0)
 	var arguments := OS.get_cmdline_user_args()
+	if arguments.has("--debug-top"):
+		_debug_top.call_deferred()
 	if arguments.has("--capture-repair-audit"):
 		_capture_repair_audit.call_deferred()
 		return
@@ -546,6 +552,7 @@ func _build_hud() -> void:
 	_build_challenge_overlay(layer)
 	_build_medal_overlay(layer)
 	_build_floor_map_overlay(layer)
+	_build_top_console(layer)
 
 
 func _make_overlay(layer: CanvasLayer) -> Control:
@@ -1126,6 +1133,10 @@ func _process(delta: float) -> void:
 		footstep_timer = 0.0
 	_update_character_depth()
 
+	if floor_index == 6:
+		_update_top_floor()
+		return
+
 	var nearest := _nearest_open_spot()
 	var near_repair: bool = nearest.index >= 0 and float(nearest.distance) <= INTERACT_DISTANCE
 	var near_up := _near_up_stair()
@@ -1400,6 +1411,9 @@ func _reset_removed_objects() -> void:
 func _try_interact() -> void:
 	if working:
 		return
+	if floor_index == 6:
+		_try_interact_top()
+		return
 	# Any unfinished service point can be opened; pick the closest one. A
 	# service station may be near the stair landing, but the active repair
 	# takes precedence until finished.
@@ -1456,6 +1470,121 @@ func _close_challenge() -> void:
 	working = false
 	player.play(&"idle_front")
 	_play_sfx("ui/ui_cancel.wav", -9.0)
+
+
+# ---------- 第七层（塔顶主灯室）专用 ----------
+# 调试入口：直接把前六层标记为完美完成并进入第七层，便于快速验收
+func _debug_top() -> void:
+	for f in range(6):
+		_set_floor_completed_count(f, _floor_task_count(f))
+		medal_levels[f] = 2
+		mistakes[f] = 0
+	_load_floor(6)
+
+
+func _build_top_console(layer: CanvasLayer) -> void:
+	top_console = TOP_FLOOR_CONSOLE.new()
+	top_console.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	top_console.visible = false
+	layer.add_child(top_console)
+	top_console.closed.connect(_on_top_console_closed)
+	top_console.finished.connect(_on_top_finished)
+
+# 汇总前六层完成质量，供巡检推导绿/黄/红
+func _build_lower_status() -> Array:
+	var arr: Array = []
+	for i in range(6):
+		arr.append({
+			"complete": _floor_complete(i),
+			"flaw": medal_levels[i] == 1 or mistakes[i] > 0,
+		})
+	return arr
+
+
+func _top_near() -> Dictionary:
+	var d0 := player.position.distance_to(TOP_FLOOR_CONFIG.CONSOLE_POINT)
+	var d1 := player.position.distance_to(TOP_FLOOR_CONFIG.PORTHOLE_POINT)
+	var rng := TOP_FLOOR_CONFIG.INTERACT_RANGE
+	if d0 <= rng and d0 <= d1:
+		return {"view": 0, "distance": d0}
+	if d1 <= rng:
+		return {"view": 1, "distance": d1}
+	return {"view": -1, "distance": INF}
+
+
+func _update_top_floor() -> void:
+	var near := _top_near()
+	var near_down := _near_down_stair()
+	# 走近点位自动弹出；关闭后需离开范围再进入才会再次自动弹出
+	if near.view >= 0:
+		if top_console_armed and not top_console.visible:
+			_open_top_console(near.view)
+			top_console_armed = false
+	else:
+		top_console_armed = true
+	var can_act: bool = (near.view >= 0) or near_down
+	if top_console.visible:
+		prompt_label.text = "控制台已打开，关闭后可继续移动。"
+		repair_button.visible = false
+	else:
+		repair_button.visible = can_act
+		repair_button.disabled = not can_act
+		if near.view >= 0:
+			repair_button.text = "打开 [E]"
+			prompt_label.text = top_console.stage_hint()
+		elif near_down:
+			repair_button.text = "走楼梯 [E]"
+			prompt_label.text = "要回到下一层看看吗？"
+		else:
+			prompt_label.text = top_console.stage_hint()
+	_set_world_hint_visible(not top_console.visible)
+	_update_hud()
+	queue_redraw()
+
+
+func _try_interact_top() -> void:
+	var near := _top_near()
+	if near.view >= 0:
+		_open_top_console(near.view)
+		return
+	if _near_down_stair():
+		_play_sfx("ui/ui_confirm.wav")
+		_load_floor(floor_index - 1, "from_above")
+		return
+	_play_sfx("ui/ui_error.wav", -9.0)
+
+
+func _open_top_console(view: int) -> void:
+	working = true
+	repair_button.disabled = true
+	top_console.setup(view, _build_lower_status())
+	top_console.show()
+	player.play(&"manual_front")
+	_play_sfx("ui/manual_page.wav", -10.0)
+
+
+func _on_top_console_closed() -> void:
+	top_console.hide()
+	working = false
+	player.play(&"idle_front")
+	state_changed.emit(export_state())
+
+
+func _on_top_finished(result: Dictionary) -> void:
+	top_console.hide()
+	# 标记第七层旧任务全部完成，使通用 _floor_complete(6) 成立
+	for i in range(_floor_task_count(6)):
+		task_done[6][i] = true
+	progress[6] = _floor_task_count(6)
+	medal_levels[6] = 2 if bool(result.perfect) else 1
+	mistakes[6] = 0 if bool(result.perfect) else 1
+	if 7 not in GameData.completed_levels:
+		GameData.completed_levels.append(7)
+	GameData.current_level = 7
+	GameData.top_floor_record = result.duplicate(true)
+	_update_hud()
+	state_changed.emit(export_state())
+	_show_medal()
 
 
 func _on_interaction_mistake(message: String) -> void:
@@ -1641,7 +1770,8 @@ func export_state() -> Dictionary:
 		"progress": progress.duplicate(),
 		"task_done": done_copy,
 		"mistakes": mistakes.duplicate(),
-		"medal_levels": medal_levels.duplicate()
+		"medal_levels": medal_levels.duplicate(),
+		"top_floor": top_console.serialize()
 	}
 
 
@@ -1669,6 +1799,11 @@ func import_state(state: Dictionary) -> void:
 		if incoming is Array and incoming.size() == floors.size():
 			set(key, incoming.duplicate())
 	_sync_progress()
+	# 恢复第七层综合控制台状态
+	var top_data: Variant = state.get("top_floor", {})
+	if top_data is Dictionary and not (top_data as Dictionary).is_empty():
+		top_console.setup(0, _build_lower_status())
+		top_console.apply_saved(top_data)
 	# 恢复维修日志：重建已完成楼层，并把当前层定位到存档所在层
 	GameData.completed_levels.clear()
 	for floor in range(floors.size()):
@@ -1690,6 +1825,13 @@ func _update_hud() -> void:
 	var current: int = _floor_completed_count(floor_index)
 	var total: int = floor_data.tasks.size()
 	title_label.text = floor_data.title
+	if floor_index == 6:
+		var stages: int = top_console.stage_count()
+		progress_label.text = "塔顶调试  %d / 5　｜　徽章 %s" % [stages, "发光" if medal_levels[6] == 2 else "已取得" if medal_levels[6] == 1 else "未取得"]
+		for i in range(medal_icons.size()):
+			medal_icons[i].texture = _medal_texture(i, medal_levels[i])
+			medal_icons[i].modulate = Color.WHITE if i == floor_index else Color(0.85, 0.89, 0.94, 0.8)
+		return
 	if current < total:
 		var next_index := _first_open_index()
 		task_label.text = "待检修（%d/%d）：%s" % [current, total, floor_data.tasks[next_index]]
