@@ -1,7 +1,7 @@
 extends SceneTree
 
 var game: Node2D
-const OUT := "D:/遗迹光路/第七层界面截图/"
+const Capture := preload("res://tools/capture_output.gd")
 
 
 func _initialize() -> void:
@@ -9,7 +9,6 @@ func _initialize() -> void:
 
 
 func _run() -> void:
-	DirAccess.make_dir_recursive_absolute(OUT)
 	game = load("res://scenes/lighthouse_game.tscn").instantiate()
 	root.add_child(game)
 	await process_frame
@@ -36,7 +35,9 @@ func _run() -> void:
 		for i in range(8):
 			await process_frame
 		var img := root.get_texture().get_image()
-		img.save_png(OUT + names[view] + ".png")
+		if Capture.save(img, "top_floor/" + names[view] + ".png") != OK:
+			quit(1)
+			return
 		print("saved ", names[view])
 
 	# 场景内远离点位的画面（未打开 UI）
@@ -46,7 +47,9 @@ func _run() -> void:
 	for i in range(5):
 		await process_frame
 	var img2 := root.get_texture().get_image()
-	img2.save_png(OUT + "00_塔顶场景.png")
+	if Capture.save(img2, "top_floor/00_塔顶场景.png") != OK:
+		quit(1)
+		return
 
 	game.ambient.stop()
 	game.sfx.stop()

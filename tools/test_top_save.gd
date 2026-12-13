@@ -59,6 +59,9 @@ func _run() -> void:
 	tc.state.bearing.weight = 52.0
 	tc._save_bearing()
 	tc.current_view = 2
+	tc.sea_page.drift_rolled = true
+	tc.sea_page.drift_active = true
+	tc.state.drift = true
 	_assert(tc.pattern_correct(), "首局灯质正确")
 	_assert(tc.bearing_correct(), "首局方位正确")
 	_assert(not g._floor_complete(6), "首局尚未通关")
@@ -85,6 +88,17 @@ func _run() -> void:
 	_assert(tc2.current_view == 2, "读档当前标签恢复")
 	_assert(not g2._floor_complete(6), "读档后仍未通关")
 	_assert(tc2.sea_conditions_met(), "读档后海面条件仍成立")
+	_assert(tc2.sea_page.drift_rolled and tc2.sea_page.drift_active, "读档保留海面漂移")
+	tc2.state.ignition.main_lit = true
+	tc2.state.ignition.lever = 1.0
+	tc2.try_finish()
+	var finished_save: Dictionary = g2.export_state()
+	g2._reset_floor()
+	_assert(not tc2.tabs[3].lever_locked and not tc2.done_emitted, "重置塔顶后可以再次点火")
+	_assert(not tc2.sea_page.drift_rolled, "重置后清除漂移记录")
+	g2.import_state(finished_save)
+	var record: Dictionary = root.get_node("GameData").top_floor_record
+	_assert(record.get("drift", false) and record.params.blocks.size() == 4, "读档重建塔顶日志")
 
 	_cleanup(g2)
 	await process_frame

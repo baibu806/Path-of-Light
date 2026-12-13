@@ -37,6 +37,7 @@ func run() -> void:
 	assert(game.player.position.x > start_position.x)
 	assert(game.player.flip_h)
 	assert(game.player.animation == &"walk_side")
+	assert(game.player.scale == Vector2.ONE * game.SCENE_ALIGNED_CHARACTER.WALK_SCALE)
 	var side_frame := game.player.sprite_frames.get_frame_texture(&"walk_side", 0) as AtlasTexture
 	assert(side_frame != null and side_frame.atlas.resource_path.ends_with("boy_walk_side_34_sheet_v1.png"))
 	var idle_side_frame := game.player.sprite_frames.get_frame_texture(&"idle_side", 0) as Texture2D
@@ -124,6 +125,8 @@ func run() -> void:
 				assert(game.partial_repair_overlay == null)
 		await create_timer(0.12).timeout
 		assert(game.medal_overlay.visible)
+		for prop in game.floor_objects:
+			assert(is_zero_approx(prop.modulate.a), "Dismantling references must stay hidden on repaired floors")
 		assert(game.background.texture.resource_path.contains("/revisions/floor_"))
 		assert(game.medal_levels[floor_index] == (1 if floor_index == 0 else 2))
 		for i in range(7):

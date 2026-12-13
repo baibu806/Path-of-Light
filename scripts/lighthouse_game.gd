@@ -3,6 +3,8 @@ extends Node2D
 signal pause_requested
 const Dock := preload("res://scripts/keeper_dock.gd")
 const Bag := preload("res://scripts/keeper_bag.gd")
+const FloorCollision := preload("res://scripts/floor_collision.gd")
+const SaveProgress := preload("res://scripts/save_progress.gd")
 var dock: Dock
 var bag: Bag
 var log_overlay: Control
@@ -59,8 +61,6 @@ const PLAYER_SCALE := 0.37
 const PLAYER_SPEED := 230.0
 const INTERACT_DISTANCE := 130.0
 const STAIR_DISTANCE := 135.0
-const C_READY := Color("59e5ff")
-const C_DONE := Color("9df2b5")
 const MEDAL_IDS := ["foundation", "drainage", "power", "machinery", "reflection", "focus", "dawn_guardian"]
 const MEDAL_NAMES := ["地基守护", "疏水修复", "电力恢复", "机械调校", "镜面反射", "焦点校准", "黎明守望"]
 
@@ -121,8 +121,11 @@ var repair_challenges: Array = []
 var knowledge_cards: Dictionary = {}
 var spacious_geometry: Dictionary = {}
 var spacious_prop_layout: Dictionary = {}
+var prop_manifest: Dictionary = {}
+var collisions: Array[FloorCollision] = []
+var panel_bounds: Dictionary = {}
 var floor_objects: Array[Sprite2D] = []
-var object_base_z: Dictionary = {}
+var depth_props: Array[Sprite2D] = []
 var object_states: Array[Dictionary] = [{}, {}, {}, {}, {}, {}, {}]
 var object_origins: Dictionary = {}
 var object_images: Dictionary = {}
@@ -201,6 +204,10 @@ func _ready() -> void:
 	var geometry_parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(SPACIOUS_GEOMETRY_PATH))
 	assert(geometry_parsed is Dictionary)
 	spacious_geometry = geometry_parsed
+	var feet := FloorCollision.polygon(spacious_geometry.footprint)
+	for geometry in spacious_geometry.floors:
+		collisions.append(FloorCollision.new(geometry, feet))
+	prop_manifest = JSON.parse_string(FileAccess.get_file_as_string("res://assets/levels/layers/manifest.json"))
 	var layout_parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(SPACIOUS_PROP_LAYOUT_PATH))
 	assert(layout_parsed is Dictionary)
 	spacious_prop_layout = layout_parsed
@@ -211,6 +218,10 @@ func _ready() -> void:
 	_build_world()
 	_build_hud()
 	_load_floor(0)
+	_handle_launch_options()
+
+
+func _handle_launch_options() -> void:
 	var arguments := OS.get_cmdline_user_args()
 	if arguments.has("--debug-top"):
 		_debug_top.call_deferred()
@@ -236,7 +247,12 @@ func _ready() -> void:
 			_set_floor_completed_count(requested_floor - 1, requested_task - 1)
 			_load_floor(requested_floor - 1)
 			var task_index := requested_task - 1
-			player.position = _vector_from_array(spacious_geometry.floors[requested_floor - 1].service[task_index])
+			if floor_index == 6:
+				player.position = TOP_FLOOR_CONFIG.CONSOLE_POINT
+				_open_top_console(task_index)
+				capture_preview.call_deferred("console_%02d.png" % requested_task)
+				return
+			player.position = _vector_from_array(spacious_geometry.floors[floor_index].service[task_index])
 			_open_challenge(task_index)
 			if with_hint:
 				challenge_art_overlay.show_hint(repair_interaction.art_hint())
@@ -272,7 +288,6 @@ func _ready() -> void:
 			_set_floor_completed_count(repaired_index, floors[repaired_index].tasks.size())
 			medal_levels[repaired_index] = 2
 			_load_floor(repaired_index)
-			player.position = _current_spot()
 			capture_preview.call_deferred("repaired_preview_floor_%02d.png" % repaired_requested)
 			return
 		if argument.begins_with("--capture-action="):
@@ -283,7 +298,6 @@ func _ready() -> void:
 			player.position = _current_spot()
 			player.play(StringName(action))
 			player.frame = 2
-			SCENE_ALIGNED_CHARACTER.align_feet(player)
 			working = true
 			capture_preview.call_deferred("character_action_%s.png" % action)
 			return
@@ -318,16 +332,17 @@ func _ready() -> void:
 
 
 func capture_preview(filename: String = "gameplay_current.png") -> void:
+	if challenge_overlay.visible and panel_tween and panel_tween.is_running():
+		await panel_tween.finished
 	await get_tree().process_frame
-	await get_tree().process_frame
+	await RenderingServer.frame_post_draw
 	var image := get_viewport().get_texture().get_image()
-	image.save_png("res://docs/" + filename)
-	get_tree().quit()
+	var error := preload("res://tools/capture_output.gd").save(image, filename)
+	get_tree().quit(0 if error == OK else 1)
 
 
 func _capture_repair_audit() -> void:
-	var output_directory := ProjectSettings.globalize_path("res://docs/repair_audit")
-	DirAccess.make_dir_recursive_absolute(output_directory)
+	var output := preload("res://tools/capture_output.gd")
 	var captures := 0
 	for index in range(floors.size()):
 		for stage in range(floors[index].tasks.size() + 1):
@@ -336,7 +351,7 @@ func _capture_repair_audit() -> void:
 			await get_tree().process_frame
 			await RenderingServer.frame_post_draw
 			var filename := "floor_%02d_stage_%02d.png" % [index + 1, stage]
-			var error := get_viewport().get_texture().get_image().save_png(output_directory.path_join(filename))
+			var error := output.save(get_viewport().get_texture().get_image(), "repair_audit/" + filename)
 			assert(error == OK, filename)
 			captures += 1
 	print("REPAIR_AUDIT_CAPTURED count=%d" % captures)
@@ -352,7 +367,7 @@ func _build_world() -> void:
 	var foot_shape := CollisionShape2D.new()
 	var feet := ConvexPolygonShape2D.new()
 	# Match the full two-boot footprint used by _walkable(), not one center point.
-	feet.points = _polygon_from_arrays(spacious_geometry.footprint)
+	feet.points = collisions[0].footprint
 	foot_shape.shape = feet
 	player_body.add_child(foot_shape)
 	add_child(player_body)
@@ -364,6 +379,7 @@ func _build_world() -> void:
 	# Position is the point where the boots touch the floor, not the frame center.
 	player.offset = Vector2(0, -352)
 	SCENE_ALIGNED_CHARACTER.align_feet(player)
+	player.animation_changed.connect(SCENE_ALIGNED_CHARACTER.align_feet.bind(player))
 	player.z_index = 1
 	add_child(player)
 	player_shadow = Polygon2D.new()
@@ -861,7 +877,7 @@ func _load_floor_layers(repaired: bool) -> void:
 		level_root.free()
 	floor_objects.clear()
 	foreground_occluders.clear()
-	object_base_z.clear()
+	depth_props.clear()
 	object_origins.clear()
 	object_images.clear()
 	partial_repair_overlay = null
@@ -891,9 +907,7 @@ func _load_expanded_floor(repaired: bool) -> void:
 		_add_partial_repair_overlay()
 	_add_foreground_occlusion()
 	var floor_id := "floor_%02d" % (floor_index + 1)
-	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://assets/levels/layers/manifest.json"))
-	assert(parsed is Dictionary)
-	var entries: Array = parsed.floors[floor_id].objects
+	var entries: Array = prop_manifest.floors[floor_id].objects
 	var placements: Array = spacious_prop_layout.floors[floor_id]
 	assert(placements.size() == entries.size(), "Every independent prop needs a spacious-map placement")
 	var service_points: Array = spacious_geometry.floors[floor_index].service
@@ -907,7 +921,6 @@ func _load_expanded_floor(repaired: bool) -> void:
 		if texture == null:
 			push_error("独立道具纹理缺失，已跳过: " + texture_path)
 			continue
-		assert(texture != null, texture_path)
 		var rect: Array = placements[entry_index]
 		var target_rect := Rect2(
 			Vector2(float(rect[0]), float(rect[1])),
@@ -937,7 +950,8 @@ func _load_expanded_floor(repaired: bool) -> void:
 		prop.set_meta("repair_group", repair_group)
 		level_root.add_child(prop)
 		floor_objects.append(prop)
-		object_base_z[object_id] = prop.z_index
+		if prop.z_index >= 0:
+			depth_props.append(prop)
 		object_origins[object_id] = prop.position
 		var saved: Dictionary = object_states[floor_index].get(object_id, {})
 		if not saved.is_empty():
@@ -960,6 +974,7 @@ func _load_expanded_floor(repaired: bool) -> void:
 	level_root.set_meta("expanded_scene", true)
 	level_root.set_meta("art_status", "spacious_painted_map_polygon_footprints_v2")
 	level_root.set_meta("independent_equipment_count", floor_objects.size())
+	_update_prop_visuals()
 	_update_character_depth()
 
 
@@ -1004,7 +1019,7 @@ func _expanded_canvas_size() -> Vector2:
 func _add_foreground_occlusion() -> void:
 	# Each patch uses pixels from this exact map, so its artwork cannot drift.
 	for vertices in spacious_geometry.floors[floor_index].foreground:
-		var outline := _polygon_from_arrays(vertices)
+		var outline := FloorCollision.polygon(vertices)
 		var occluder := Polygon2D.new()
 		occluder.name = "ForegroundOcclusion"
 		occluder.polygon = outline
@@ -1054,11 +1069,6 @@ func _floor_completed_count(index: int) -> int:
 		if flag:
 			count += 1
 	return count
-
-
-func _sync_progress() -> void:
-	for index in range(floors.size()):
-		progress[index] = _floor_completed_count(index)
 
 
 # Capture/debug helper: mark the first `count` tasks of a floor complete.
@@ -1119,22 +1129,7 @@ func _current_spot() -> Vector2:
 
 
 func _walkable(point: Vector2) -> bool:
-	var geometry: Dictionary = spacious_geometry.floors[floor_index]
-	var outline := _polygon_from_arrays(geometry.walk)
-	var foot := PackedVector2Array()
-	for offset in spacious_geometry.footprint:
-		foot.append(point + _vector_from_array(offset))
-	# Test both boots, not only their center.
-	for index in range(foot.size()):
-		if not Geometry2D.is_point_in_polygon(foot[index], outline):
-			return false
-		var edge_center := (foot[index] + foot[(index + 1) % foot.size()]) * 0.5
-		if not Geometry2D.is_point_in_polygon(edge_center, outline):
-			return false
-	for vertices in geometry.blocked_polygons:
-		if not Geometry2D.intersect_polygons(foot, _polygon_from_arrays(vertices)).is_empty():
-			return false
-	return true
+	return collisions[floor_index].walkable(point)
 
 
 func _vector_from_array(pair: Variant) -> Vector2:
@@ -1142,16 +1137,9 @@ func _vector_from_array(pair: Variant) -> Vector2:
 	return Vector2(float(pair[0]), float(pair[1]))
 
 
-func _polygon_from_arrays(vertices: Array) -> PackedVector2Array:
-	var polygon := PackedVector2Array()
-	for vertex in vertices:
-		polygon.append(_vector_from_array(vertex))
-	return polygon
-
-
 func _process(delta: float) -> void:
-	SCENE_ALIGNED_CHARACTER.align_feet(player)
-	_update_prop_visuals()
+	if dismantle_mode:
+		_update_prop_visuals()
 	atmosphere.near_note = player.position.distance_to(ATMOSPHERE.LOG_SPOTS[floor_index]) < 280
 	atmosphere.discovered = bool(notes_found & (1 << floor_index))
 	atmosphere.muted = working or dismantle_mode
@@ -1273,11 +1261,7 @@ func _update_character_depth() -> void:
 	# Keep the contact shadow under the sole, not behind the ankle.
 	player_shadow.position = player.position + Vector2(0, 9)
 	var foot_y := level_root.to_local(player.position).y
-	for prop in floor_objects:
-		var id := prop.name.trim_prefix("Prop_")
-		var original_z: int = object_base_z[id]
-		if original_z < 0:
-			continue
+	for prop in depth_props:
 		var object_foot_y := prop.position.y + prop.texture.get_height() * prop.scale.y
 		prop.z_index = 2 if foot_y < object_foot_y else 0
 
@@ -1298,7 +1282,6 @@ func _play_character_animation(prefix: String) -> void:
 	var animation := StringName(prefix + "_" + direction)
 	if player.animation != animation:
 		player.play(animation)
-	SCENE_ALIGNED_CHARACTER.align_feet(player)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -1393,6 +1376,7 @@ func _set_dismantle_mode(enabled: bool) -> void:
 	dragging_object = null
 	dismantle_message = ""
 	selected_object_index = clampi(selected_object_index, 0, maxi(0, floor_objects.size() - 1))
+	_update_prop_visuals()
 	if enabled:
 		player.play(&"idle_front")
 		_play_sfx("ui/manual_page.wav", -10.0)
@@ -1510,11 +1494,11 @@ func _texture_hit(sprite: Sprite2D, point: Vector2, cache_key: String) -> bool:
 	var local := sprite.to_local(point)
 	var x := floori(local.x)
 	var y := floori(local.y)
+	if x < 0 or y < 0 or x >= sprite.texture.get_width() or y >= sprite.texture.get_height():
+		return false
 	if not object_images.has(cache_key):
 		object_images[cache_key] = sprite.texture.get_image()
 	var source: Image = object_images[cache_key]
-	if x < 0 or y < 0 or x >= source.get_width() or y >= source.get_height():
-		return false
 	return source.get_pixel(x, y).a >= 0.5
 
 
@@ -1583,7 +1567,9 @@ func _open_challenge(task_index: int) -> void:
 	var art_scale := minf(930.0 / native_size.x, 800.0 / native_size.y)
 	challenge_art_mount.size = native_size * art_scale
 	challenge_art_mount.position = (VIEW_SIZE - challenge_art_mount.size) * 0.5
-	var painted_bounds := challenge_art.texture.get_image().get_used_rect()
+	if not panel_bounds.has(panel_path):
+		panel_bounds[panel_path] = challenge_art.texture.get_image().get_used_rect()
+	var painted_bounds: Rect2i = panel_bounds[panel_path]
 	challenge_close_button.position = challenge_art_mount.position + Vector2(
 		float(painted_bounds.position.x + painted_bounds.size.x) * art_scale - 30.0,
 		float(painted_bounds.position.y) * art_scale - 36.0
@@ -1777,10 +1763,10 @@ func _complete_challenge() -> void:
 	task_done[floor_index][task_index] = true
 	progress[floor_index] = _floor_completed_count(floor_index)
 	active_task_index = -1
-	state_changed.emit(export_state())
 	if _floor_complete(floor_index):
 		await _complete_floor()
 	else:
+		state_changed.emit(export_state())
 		if is_instance_valid(partial_repair_overlay):
 			var material := partial_repair_overlay.material as ShaderMaterial
 			var reveal := create_tween()
@@ -1801,6 +1787,8 @@ func _complete_challenge() -> void:
 func _complete_floor() -> void:
 	floor_transitioning = true
 	working = true
+	medal_levels[floor_index] = 2 if mistakes[floor_index] == 0 else 1
+	state_changed.emit(export_state())
 	_light_medal()
 	var repaired_overlay := Sprite2D.new()
 	repaired_overlay.name = "RepairTransition"
@@ -1818,14 +1806,12 @@ func _complete_floor() -> void:
 		if prop.modulate.a > 0.0:
 			transition.tween_property(prop, "modulate:a", 0.0, repair_transition_seconds)
 	await transition.finished
-	_load_floor_layers(true)
 	floor_transitioning = false
-	medal_levels[floor_index] = 2 if mistakes[floor_index] == 0 else 1
+	_load_floor_layers(true)
 	player.play(&"success_front")
 	_play_sfx("floor_07/full_success.wav" if floor_index == 6 else "ui/medal_unlock.wav")
 	_update_hud()
 	_show_medal()
-	state_changed.emit(export_state())
 
 
 func _medal_texture(index: int, level: int) -> Texture2D:
@@ -1917,25 +1903,21 @@ func _reset_floor() -> void:
 	GameData.completed_levels.erase(floor_index+1)
 	active_task_index = -1
 	object_states[floor_index].clear()
+	if floor_index == 6:
+		top_console.apply_saved({})
+		GameData.top_floor_record = {}
 	_load_floor(floor_index)
 	_play_sfx("ui/ui_cancel.wav", -8.0)
-	state_changed.emit(export_state())
 
 
 func export_state() -> Dictionary:
-	var done_copy: Array = []
-	for flags in task_done:
-		var typed: Array[bool] = []
-		for flag in flags:
-			typed.append(bool(flag))
-		done_copy.append(typed)
 	return {
 		"version": 2,
 		"keeper_notes": notes_found,
 		"equipped_tool": dock.equipped,
 		"floor_index": floor_index,
 		"progress": progress.duplicate(),
-		"task_done": done_copy,
+		"task_done": task_done.duplicate(true),
 		"mistakes": mistakes.duplicate(),
 		"medal_levels": medal_levels.duplicate(),
 		"top_floor": top_console.serialize()
@@ -1945,48 +1927,26 @@ func export_state() -> Dictionary:
 func import_state(state: Dictionary) -> void:
 	if state.is_empty():
 		return
-	if task_done.is_empty():
-		_init_task_done()
-	var tool := int(state.get("equipped_tool",-1))
-	dock.equipped = tool if tool >= 0 and tool < Bag.TOOLS.size() else -1
+	var restored := SaveProgress.decode(state, floors, Bag.TOOLS.size())
+	task_done = restored.task_done
+	progress = restored.progress
+	mistakes = restored.mistakes
+	medal_levels = restored.medal_levels
+	dock.equipped = restored.equipped_tool
 	dock.queue_redraw()
-	notes_found = int(state.get("keeper_notes",0)) & 127
-	var incoming_done: Variant = state.get("task_done", [])
-	if incoming_done is Array and incoming_done.size() == floors.size():
-		task_done.clear()
-		for flags in incoming_done:
-			var typed: Array[bool] = []
-			for flag in flags:
-				typed.append(bool(flag))
-			task_done.append(typed)
-	else:
-		# v1 save: reconstruct per-task flags from per-floor completed counts.
-		var old_progress: Variant = state.get("progress", [])
-		if old_progress is Array and old_progress.size() == floors.size():
-			for floor in range(floors.size()):
-				_set_floor_completed_count(floor, int(old_progress[floor]))
-	for key in ["mistakes", "medal_levels"]:
-		var incoming: Variant = state.get(key, [])
-		if incoming is Array and incoming.size() == floors.size():
-			set(key, incoming.duplicate())
-	_sync_progress()
-	for i in range(floors.size()):
-		if not _floor_complete(i):
-			medal_levels[i] = 0
-		elif int(medal_levels[i]) <= 0:
-			medal_levels[i] = 2 if mistakes[i] == 0 else 1
-	# 恢复第七层综合控制台状态
-	var top_data: Variant = state.get("top_floor", {})
-	if top_data is Dictionary and not (top_data as Dictionary).is_empty():
-		top_console.setup(0, _build_lower_status())
-		top_console.apply_saved(top_data)
-	# 恢复维修日志：重建已完成楼层，并把当前层定位到存档所在层
-	GameData.completed_levels.clear()
-	for floor in range(floors.size()):
-		if _floor_complete(floor):
-			GameData.completed_levels.append(floor + 1)
-	GameData.current_level = clampi(int(state.get("floor_index", 0)), 0, floors.size() - 1) + 1
-	_load_floor(clampi(int(state.get("floor_index", 0)), 0, floors.size() - 1))
+	notes_found = restored.keeper_notes
+
+	var top_data: Variant = state.get("top_floor")
+	top_console.setup(0, _build_lower_status())
+	top_console.apply_saved(top_data if top_data is Dictionary else {})
+	GameData.reset_log()
+	for floor_id in range(floors.size()):
+		if _floor_complete(floor_id):
+			GameData.completed_levels.append(floor_id + 1)
+	if _floor_complete(6) and top_console.state.ignition.main_lit:
+		GameData.top_floor_record = top_console.completion_record()
+	GameData.current_level = restored.floor_index + 1
+	_load_floor(restored.floor_index)
 
 
 func _first_open_index() -> int:

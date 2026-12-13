@@ -38,6 +38,15 @@ func _ignition_or_console() -> int:
 	return 3 if host.state.ignition.test_on else 2
 
 
+func restore(rolled: bool) -> void:
+	drift_active = host.state.drift
+	drift_rolled = rolled or drift_active
+	drift_offset = 0.0
+	response_phase = "stable" if host.state.sea.response_stable else "none"
+	wait_t = 0.0
+	ship_progress = 0.05 if host.state.sea.returning else 0.0
+
+
 func on_show() -> void:
 	# 首次进入且有黄瑕疵：概率触发漂移
 	if not drift_rolled:
@@ -56,6 +65,8 @@ func _a2g(a: float) -> float:
 
 
 func _process(delta: float) -> void:
+	if not host.is_visible_in_tree():
+		return
 	time += delta
 	pat_clock += delta
 	_update_response(delta)
@@ -63,7 +74,8 @@ func _process(delta: float) -> void:
 	if bool(host.state.ignition.main_lit):
 		ship_progress = clampf(ship_progress + delta / 6.0, 0.0, 1.0)
 		host.state.sea.returning = ship_progress >= 0.05
-	queue_redraw()
+	if visible:
+		queue_redraw()
 
 
 # 船只回应状态机

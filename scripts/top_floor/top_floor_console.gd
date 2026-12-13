@@ -1,6 +1,7 @@
 extends Control
 
 const CFG := preload("res://scripts/top_floor/top_floor_config.gd")
+const SaveProgress := preload("res://scripts/save_progress.gd")
 const UI := preload("res://scripts/ui_typography.gd")
 const InspectionTab := preload("res://scripts/top_floor/inspection_tab.gd")
 const LightPatternTab := preload("res://scripts/top_floor/light_pattern_tab.gd")
@@ -480,7 +481,12 @@ func try_finish() -> void:
 		return
 	state.perfect = evaluate_perfect()
 	done_emitted = true
-	var result := {
+	play_sfx("floor_07/full_success.wav", -4.0)
+	finished.emit(completion_record())
+
+
+func completion_record() -> Dictionary:
+	return {
 		"perfect": state.perfect,
 		"drift": state.drift,
 		"flaw": has_yellow(),
@@ -491,8 +497,6 @@ func try_finish() -> void:
 			"shake": CFG.shake_level(float(state.bearing.weight), has_yellow()),
 		},
 	}
-	play_sfx("floor_07/full_success.wav", -4.0)
-	finished.emit(result)
 
 
 # ---------- 存档 ----------
@@ -500,16 +504,59 @@ func serialize() -> Dictionary:
 	return {
 		"state": state.duplicate(true),
 		"current_view": current_view,
+		"drift_rolled": sea_page.drift_rolled,
 	}
 
 
 func apply_saved(data: Dictionary) -> void:
-	if data.is_empty():
-		return
-	var saved_state: Variant = data.get("state", {})
-	if saved_state is Dictionary:
-		# 合并，保留结构
-		for key in state.keys():
-			if saved_state.has(key):
-				state[key] = saved_state[key]
-	current_view = clampi(int(data.get("current_view", 0)), 0, 4)
+	_build_state()
+	done_emitted = false
+	var source: Variant = data.get("state")
+	if source is Dictionary:
+		_restore_fields(state, source)
+		var pattern: Variant = source.get("pattern")
+		if pattern is Dictionary and pattern.get("blocks") is Array:
+			for block in pattern.blocks:
+				if not block is Dictionary or block.get("type") not in ["short", "long", "gap"]:
+					continue
+				var duration: Variant = block.get("duration")
+				if typeof(duration) in [TYPE_INT, TYPE_FLOAT] and is_finite(float(duration)):
+					state.pattern.blocks.append({"type": block.type, "duration": clampf(duration, 0.3, 8.0)})
+	for key in ["angle", "saved_angle"]:
+		state.bearing[key] = CFG.angle_wrap(state.bearing[key])
+	for key in ["weight", "saved_weight"]:
+		state.bearing[key] = clampf(state.bearing[key], CFG.WEIGHT_MIN, CFG.WEIGHT_MAX)
+	state.ignition.precharge = clampf(state.ignition.precharge, 0.0, 1.0)
+	state.ignition.lever = clampf(state.ignition.lever, 0.0, 1.0)
+	# An in-progress timer cannot be resumed. Inspection colors derive from the lower floors.
+	state.inspection.running = false
+	_derive_inspection()
+	var rolled: Variant = data.get("drift_rolled")
+	sea_page.restore(rolled is bool and rolled)
+	tabs[0].running = false
+	tabs[1].sim_running = false
+	tabs[3].lever_locked = state.ignition.lever >= 1.0
+	tabs[3].lever_dragging = false
+	tabs[3].charging = false
+	if not pattern_correct():
+		state.pattern.locked = false
+		state.pattern.confirmed = false
+	current_view = clampi(SaveProgress.number(data.get("current_view")), 0, 4)
+	if visible:
+		_refresh_view()
+
+
+# Overlay only recognized scalars. Keep new defaults even for partial older saves.
+func _restore_fields(target: Dictionary, saved: Dictionary) -> void:
+	for key in target:
+		var value: Variant = saved.get(key)
+		match typeof(target[key]):
+			TYPE_DICTIONARY:
+				if value is Dictionary:
+					_restore_fields(target[key], value)
+			TYPE_BOOL:
+				if value is bool:
+					target[key] = value
+			TYPE_FLOAT:
+				if typeof(value) in [TYPE_INT, TYPE_FLOAT] and is_finite(float(value)):
+					target[key] = float(value)

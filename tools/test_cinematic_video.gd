@@ -39,6 +39,8 @@ func _run() -> void:
 		player.queue_free()
 		await process_frame
 	var shell = load("res://scenes/game_shell.tscn").instantiate()
+	# Opening and ending both autosave. Keep this test off the player's save slot.
+	shell.save_store = preload("res://scripts/save_store.gd").new("")
 	root.add_child(shell)
 	await process_frame
 	shell._start_opening()
