@@ -7,6 +7,7 @@ uniform sampler2D broken_texture : source_color, filter_linear;
 uniform vec4 repair_regions[4];
 uniform int repair_count = 3;
 uniform float completed_stages = 0.0;
+uniform vec4 task_reveal = vec4(-1.0);
 uniform bool reserve_beam_for_final = false;
 uniform int floor_number = 1;
 uniform vec2 canvas_size = vec2(1448.0, 1086.0);
@@ -59,7 +60,10 @@ void fragment() {
 		vec4 region = repair_regions[index];
 		vec2 scaled = (pixel - region.xy) / max(region.zw, vec2(1.0));
 		float inside = 1.0 - smoothstep(0.86, 1.0, length(scaled));
-		float completed = clamp(completed_stages - float(index), 0.0, 1.0);
+		float completed = task_reveal[index];
+		if (completed < 0.0) {
+			completed = clamp(completed_stages - float(index), 0.0, 1.0);
+		}
 		reveal = max(reveal, inside * completed);
 	}
 	COLOR = vec4(repaired.rgb, repaired.a * change * reveal);

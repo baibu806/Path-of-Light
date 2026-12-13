@@ -126,6 +126,8 @@ func run() -> void:
 		assert(game.medal_overlay.visible)
 		assert(game.background.texture.resource_path.contains("/revisions/floor_"))
 		assert(game.medal_levels[floor_index] == (1 if floor_index == 0 else 2))
+		for i in range(7):
+			assert(game.medal_icons[i].get_meta("lit") == (i <= floor_index))
 		game._close_medal()
 		assert(not game.working)
 		if floor_index < 6:
@@ -173,6 +175,14 @@ func _smoke_top_floor(game: Node2D) -> void:
 
 
 func _solve_interaction(interaction: Control, art: Control) -> void:
+	if art.floor_id == 5 and art.task_id == 1:
+		var bench: Control = art.optics
+		_art_click(bench, bench.panel(Vector2(446,542)))
+		_art_drag(bench, bench.panel(Vector2(180,373)), bench.panel(Vector2(210,373)))
+		assert(not interaction.finished)
+		_art_drag(bench, bench.panel(Vector2(350,373)), bench.panel(Vector2(310,373)))
+		assert(interaction.finished)
+		return
 	match str(interaction.config.kind):
 		"sequence":
 			for index in range(interaction.config.items.size()):
@@ -205,6 +215,11 @@ func _solve_interaction(interaction: Control, art: Control) -> void:
 			else:
 				for index in range(interaction.config.parts.size()):
 					_art_drag(art, art.source_point(index), art.hotspot(index))
+				if art.floor_id == 4 and art.task_id == 2:
+					assert(art.optics.visible and not interaction.finished)
+					_art_drag(art.optics, art.optics.panel(Vector2(582,310)),art.optics.panel(Vector2(582,260)))
+					for i in range(3):
+						_art_drag(art.optics, art.optics.panel(art.optics._hub(i)), art.optics.panel(art.optics._hub(i) + Vector2(25,25 if i == 2 else -25)))
 		"align":
 			for index in range(2):
 				var start: Vector2 = art.hotspot(index)

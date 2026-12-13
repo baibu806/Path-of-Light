@@ -1,5 +1,14 @@
 extends Node2D
 
+signal pause_requested
+const Dock := preload("res://scripts/keeper_dock.gd")
+const Bag := preload("res://scripts/keeper_bag.gd")
+var dock: Dock
+var bag: Bag
+var log_overlay: Control
+var repair_log: Panel
+var local_pause: Control
+
 signal state_changed(state: Dictionary)
 signal game_completed(state: Dictionary)
 
@@ -142,9 +151,7 @@ var player_shadow: Polygon2D
 var ambient: AudioStreamPlayer
 var gameplay_music: AudioStreamPlayer
 var sfx: AudioStreamPlayer
-var title_label: Label
 var task_label: Label
-var progress_label: Label
 var prompt_label: Label
 var repair_button: Button
 var world_hint_frame: NinePatchRect
@@ -152,6 +159,7 @@ var world_hint_content: MarginContainer
 var world_idle_seconds := 0.0
 var world_has_moved := false
 var medal_icons: Array[TextureRect] = []
+var medal_strip: HBoxContainer
 var challenge_overlay: Control
 var challenge_art_mount: Control
 var challenge_art: TextureRect
@@ -172,8 +180,14 @@ var knowledge_panel: PanelContainer
 var knowledge_card_title: Label
 var knowledge_card_summary: Label
 var knowledge_card_points: Label
-var up_stair_label: Label
-var down_stair_label: Label
+const ATMOSPHERE := preload("res://scripts/lighthouse_atmosphere.gd")
+var atmosphere: ATMOSPHERE
+var notes_found := 0
+var note_overlay: Control
+var note_label: Label
+var overview := Vector2.ONE
+var focus_tween: Tween
+var panel_tween: Tween
 var world_camera: Camera2D
 var floor_map_overlay: Control
 var floor_map_title: Label
@@ -367,11 +381,6 @@ func _build_world() -> void:
 	world_camera.position_smoothing_speed = 7.0
 	add_child(world_camera)
 
-	up_stair_label = _make_stair_label("上层楼梯", 13)
-	add_child(up_stair_label)
-	down_stair_label = _make_stair_label("下层楼梯")
-	add_child(down_stair_label)
-
 	ambient = AudioStreamPlayer.new()
 	ambient.volume_db = -24.0
 	add_child(ambient)
@@ -391,18 +400,6 @@ func _build_world() -> void:
 	add_child(sfx)
 
 
-func _make_stair_label(caption: String, font_size := 19) -> Label:
-	var label := Label.new()
-	label.text = caption
-	label.z_index = 8
-	UI.button(label, font_size)
-	label.add_theme_color_override("font_color", Color("fff0b3"))
-	label.add_theme_color_override("font_shadow_color", Color("0d1725"))
-	label.add_theme_constant_override("shadow_offset_x", 2)
-	label.add_theme_constant_override("shadow_offset_y", 2)
-	return label
-
-
 func _panel_style(color: Color, border: Color, radius := 8) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
 	style.bg_color = color
@@ -416,83 +413,121 @@ func _panel_style(color: Color, border: Color, radius := 8) -> StyleBoxFlat:
 	return style
 
 
+func _dock_action(index: int) -> void:
+	if working or dismantle_mode or get_tree().paused:
+		return
+	if index < 5:
+		_equip_tool(-1 if dock.equipped == index else index)
+	elif index == 5:
+		working = true
+		GameData.current_level = floor_index+1
+		log_overlay.show()
+		repair_log.show()
+		repair_log.refresh_log()
+		player.play(&"manual_front")
+		_play_sfx("ui/manual_page.wav")
+	elif index == 6:
+		working = true
+		bag.open(maxi(0,dock.equipped),dock.equipped,notes_found,floor_index,floors[floor_index].tasks,task_done[floor_index])
+		player.play(&"manual_front")
+		_play_sfx("player/toolbag_rustle.wav")
+	elif index == 7:
+		toggle_floor_map(true)
+	elif pause_requested.get_connections().size() > 0:
+		pause_requested.emit()
+	else:
+		local_pause.show()
+		get_tree().paused = true
+
+
+func _resume_local() -> void:
+	local_pause.hide()
+	get_tree().paused = false
+
+
+func _close_collection() -> void:
+	bag.hide()
+	log_overlay.hide()
+	working = false
+	player.play(&"idle_front")
+
+
+func _equip_tool(index: int) -> void:
+	if bag.visible:
+		_close_collection()
+	dock.equipped = index
+	dock.queue_redraw()
+	_play_sfx("player/toolbag_rustle.wav",-9)
+	state_changed.emit(export_state())
+	queue_redraw()
+
+
+func _tool_matches(index: int) -> bool:
+	return dock.equipped >= 0 and Bag.tool_for(floor_index,index) == dock.equipped
+
+
+func _refresh_medals() -> void:
+	for i in range(medal_icons.size()):
+		var lit := _floor_complete(i)
+		var icon := medal_icons[i]
+		if icon.has_meta("lit") and icon.get_meta("lit") == lit:
+			continue
+		icon.set_meta("lit",lit)
+		icon.texture = _medal_texture(i,2 if lit else 0)
+		icon.modulate = Color.WHITE if lit else Color("c2c4c9ef")
+
+
+func _light_medal() -> void:
+	_refresh_medals()
+	var icon := medal_icons[floor_index]
+	icon.pivot_offset = icon.size*0.5
+	var pulse := icon.create_tween()
+	pulse.tween_property(icon,"scale",Vector2.ONE*1.24,0.18).set_trans(Tween.TRANS_SINE)
+	pulse.tween_property(icon,"scale",Vector2.ONE,0.42).set_trans(Tween.TRANS_SINE)
+
+
 func _build_hud() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
-	var hud_texture: Texture2D = load(UI_ROOT + "gameplay_hud.png")
-	# Keep the existing toolbars and right-side indicators, but do not ghost
-	# the old central header behind the new task frame.
-	for region in [
-		Rect2(0, 805, 540, 219),
-		Rect2(1040, 805, 496, 219),
-		Rect2(1120, 0, 416, 250),
-	]:
-		var crop := AtlasTexture.new()
-		crop.atlas = hud_texture
-		crop.region = region
-		var fragment := TextureRect.new()
-		fragment.position = region.position
-		fragment.size = region.size
-		fragment.texture = crop
-		fragment.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		fragment.stretch_mode = TextureRect.STRETCH_SCALE
-		fragment.modulate.a = 0.34
-		fragment.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		layer.add_child(fragment)
+	dock = Dock.new()
+	layer.add_child(dock)
+	dock.activated.connect(_dock_action)
+	bag = Bag.new()
+	bag.size = VIEW_SIZE
+	bag.hide()
+	layer.add_child(bag)
+	bag.close_requested.connect(_close_collection)
+	bag.equip.connect(_equip_tool)
+	log_overlay = _make_overlay(layer)
+	repair_log = preload("res://scenes/RepairLogPanel.tscn").instantiate()
+	log_overlay.add_child(repair_log)
+	repair_log.size = Vector2(800,600)
+	repair_log.position = (VIEW_SIZE-repair_log.size)*0.5
+	repair_log.hidden.connect(_close_collection)
+	local_pause = _make_overlay(layer)
+	local_pause.process_mode = Node.PROCESS_MODE_ALWAYS
+	var resume := _make_ui_button("继续游戏",local_pause)
+	resume.position = Vector2(610,470)
+	resume.pressed.connect(_resume_local)
 
 	# Use the same brass-and-blue-stone frame language as the existing HUD art.
 	# Nine-patch stretches its stone center without distorting the lantern/corners.
 	var top_frame_art := AtlasTexture.new()
 	top_frame_art.atlas = load("res://assets/ui/Common/common_ui_atlas_v2.png")
 	top_frame_art.region = Rect2(15, 312, 365, 126)
-	var top_panel := NinePatchRect.new()
-	top_panel.name = "TaskStatusFrame"
-	top_panel.texture = top_frame_art
-	top_panel.position = Vector2(18, 14)
-	top_panel.size = Vector2(610, 124)
-	top_panel.patch_margin_left = 70
-	top_panel.patch_margin_right = 42
-	top_panel.patch_margin_top = 24
-	top_panel.patch_margin_bottom = 27
-	top_panel.modulate.a = 0.94
-	top_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	layer.add_child(top_panel)
-
-	var top_inset := MarginContainer.new()
-	top_inset.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	top_inset.add_theme_constant_override("margin_left", 90)
-	top_inset.add_theme_constant_override("margin_right", 34)
-	top_inset.add_theme_constant_override("margin_top", 21)
-	top_inset.add_theme_constant_override("margin_bottom", 16)
-	top_panel.add_child(top_inset)
-
-	var top_box := VBoxContainer.new()
-	top_box.add_theme_constant_override("separation", 4)
-	top_inset.add_child(top_box)
-
-	title_label = Label.new()
-	UI.display(title_label, 29)
-	title_label.add_theme_color_override("font_color", Color("ffe4a3"))
-	top_box.add_child(title_label)
-
 	task_label = Label.new()
-	UI.body(task_label, 20)
-	task_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	task_label.visible = false
-	top_box.add_child(task_label)
+	task_label.hide()
+	layer.add_child(task_label)
 
-	progress_label = Label.new()
-	UI.button(progress_label, 17)
-	progress_label.add_theme_color_override("font_color", Color("a9d9ff"))
-	top_box.add_child(progress_label)
-
-	var medal_strip := HBoxContainer.new()
-	medal_strip.position = Vector2(818, 26)
+	medal_strip = HBoxContainer.new()
+	medal_strip.position = Vector2(926, 20)
+	medal_strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	medal_strip.name = "FloorMedals"
 	medal_strip.add_theme_constant_override("separation", 8)
 	layer.add_child(medal_strip)
 	for i in range(7):
 		var medal := TextureRect.new()
-		medal.custom_minimum_size = Vector2(84, 84)
+		medal.custom_minimum_size = Vector2(74, 74)
 		medal.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		medal.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		medal.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -502,8 +537,8 @@ func _build_hud() -> void:
 	world_hint_frame = NinePatchRect.new()
 	world_hint_frame.name = "ActionHintFrame"
 	world_hint_frame.texture = top_frame_art
-	world_hint_frame.position = Vector2(418, 912)
-	world_hint_frame.size = Vector2(700, 86)
+	world_hint_frame.position = Vector2(478, 912)
+	world_hint_frame.size = Vector2(660, 86)
 	world_hint_frame.patch_margin_left = 70
 	world_hint_frame.patch_margin_right = 42
 	world_hint_frame.patch_margin_top = 24
@@ -553,6 +588,47 @@ func _build_hud() -> void:
 	_build_medal_overlay(layer)
 	_build_floor_map_overlay(layer)
 	_build_top_console(layer)
+	note_overlay = _make_overlay(layer)
+	note_label = Label.new()
+	note_label.position = Vector2(378,330)
+	note_label.size = Vector2(780,330)
+	note_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	note_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	note_label.add_theme_color_override("font_color", Color("ffe4ab"))
+	note_label.add_theme_constant_override("line_spacing",12)
+	UI.story(note_label,31)
+	note_overlay.add_child(note_label)
+	var close_note := _make_ui_button("合上手记  [Q]",note_overlay)
+	close_note.position = Vector2(598,695)
+	close_note.pressed.connect(_close_note)
+
+
+func _read_note() -> void:
+	if working or dismantle_mode or player.position.distance_to(ATMOSPHERE.LOG_SPOTS[floor_index]) >= 280:
+		return
+	notes_found |= 1 << floor_index
+	working = true
+	note_label.text = ATMOSPHERE.NOTES[floor_index] + "\n\n已寻回 %d / 7 页" % String.num_int64(notes_found,2).count("1")
+	note_overlay.show()
+	player.play(&"manual_front")
+	_play_sfx("ui/manual_page.wav",-10)
+	state_changed.emit(export_state())
+
+
+func _close_note() -> void:
+	note_overlay.hide()
+	working = false
+	player.play(&"idle_front")
+
+
+func _focus_station(enter: bool) -> void:
+	if focus_tween and focus_tween.is_valid():
+		focus_tween.kill()
+	var target := player.position + Vector2(0,-100) if enter else background_rect.get_center()
+	focus_tween = create_tween().set_parallel().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	focus_tween.tween_property(world_camera,"position",target,0.44)
+	focus_tween.tween_property(world_camera,"zoom",overview * (1.34 if enter else 1.0),0.44)
 
 
 func _make_overlay(layer: CanvasLayer) -> Control:
@@ -584,7 +660,7 @@ func _make_ui_button(caption: String, parent: Control) -> Button:
 
 func _build_challenge_overlay(layer: CanvasLayer) -> void:
 	challenge_overlay = _make_overlay(layer)
-	challenge_overlay.color = Color(0.02, 0.05, 0.09, 1.0)
+	challenge_overlay.color = Color(0.02, 0.05, 0.09, 0.73)
 	challenge_art_mount = Control.new()
 	challenge_overlay.add_child(challenge_art_mount)
 	challenge_art = TextureRect.new()
@@ -596,6 +672,7 @@ func _build_challenge_overlay(layer: CanvasLayer) -> void:
 	challenge_art_overlay = REPAIR_ART_OVERLAY.new()
 	challenge_art_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	challenge_art_mount.add_child(challenge_art_overlay)
+	challenge_art_overlay.optics_started.connect(challenge_art.hide)
 	repair_interaction = REPAIR_INTERACTION.new()
 	repair_interaction.visible = false
 	challenge_overlay.add_child(repair_interaction)
@@ -742,6 +819,10 @@ func toggle_floor_map(force_open: Variant = null) -> void:
 
 
 func _load_floor(index: int, entry: String = "start") -> void:
+	note_overlay.hide()
+	bag.hide()
+	repair_log.hide()
+	log_overlay.hide()
 	floor_index = clampi(index, 0, floors.size() - 1)
 	var floor_data: Dictionary = floors[floor_index]
 	var repaired: bool = _floor_complete(floor_index)
@@ -762,12 +843,12 @@ func _load_floor(index: int, entry: String = "start") -> void:
 	_update_character_depth()
 	challenge_overlay.hide()
 	medal_overlay.hide()
+	medal_strip.z_index = 0
 	floor_map_overlay.hide()
 	working = false
 	world_idle_seconds = 0.0
 	world_has_moved = false
 	_set_world_hint_visible(false)
-	_update_stair_labels()
 	set_ambient(floor_data.ambient)
 	_update_hud()
 	state_changed.emit(export_state())
@@ -803,6 +884,9 @@ func _load_expanded_floor(repaired: bool) -> void:
 	background.scale = canvas_size / Vector2(background.texture.get_size()) * EXPANDED_IMAGE_SCALE
 	background.z_index = -20
 	level_root.add_child(background)
+	atmosphere = ATMOSPHERE.new()
+	atmosphere.setup(floor_index, task_done[floor_index])
+	level_root.add_child(atmosphere)
 	if not repaired:
 		_add_partial_repair_overlay()
 	_add_foreground_occlusion()
@@ -868,12 +952,22 @@ func _load_expanded_floor(repaired: bool) -> void:
 	world_camera.limit_right = roundi(world_size.x)
 	world_camera.limit_bottom = roundi(world_size.y)
 	var overview_zoom := minf(VIEW_SIZE.x / world_size.x, VIEW_SIZE.y / world_size.y)
-	world_camera.zoom = Vector2.ONE * overview_zoom
+	if focus_tween and focus_tween.is_valid():
+		focus_tween.kill()
+	overview = Vector2.ONE * overview_zoom
+	world_camera.zoom = overview
 	world_camera.position = world_size * 0.5
 	level_root.set_meta("expanded_scene", true)
 	level_root.set_meta("art_status", "spacious_painted_map_polygon_footprints_v2")
 	level_root.set_meta("independent_equipment_count", floor_objects.size())
 	_update_character_depth()
+
+
+func _revealed_tasks() -> Vector4:
+	var weights := Vector4.ZERO
+	for i in range(mini(4,task_done[floor_index].size())):
+		weights[i] = 1.0 if _is_task_done(floor_index,i) else 0.0
+	return weights
 
 
 func _add_partial_repair_overlay() -> void:
@@ -894,6 +988,7 @@ func _add_partial_repair_overlay() -> void:
 	material.set_shader_parameter("repair_regions", regions)
 	material.set_shader_parameter("repair_count", floors[floor_index].tasks.size())
 	material.set_shader_parameter("completed_stages", float(progress[floor_index]))
+	material.set_shader_parameter("task_reveal", _revealed_tasks())
 	material.set_shader_parameter("reserve_beam_for_final", floor_index >= 4)
 	material.set_shader_parameter("floor_number", floor_index + 1)
 	material.set_shader_parameter("canvas_size", _expanded_canvas_size())
@@ -995,29 +1090,21 @@ func _near_down_stair() -> bool:
 	return _can_descend() and player.position.distance_to(_down_stair_point()) <= STAIR_DISTANCE
 
 
-func _update_stair_labels() -> void:
-	up_stair_label.visible = floor_index < floors.size() - 1
-	if up_stair_label.visible:
-		up_stair_label.position = _up_stair_point() + Vector2(-125, -145)
-		up_stair_label.modulate = Color.WHITE if _can_ascend() else Color(0.82, 0.86, 0.92, 0.82)
-		up_stair_label.text = "上层通道" if _can_ascend() else "上层未开放"
-	down_stair_label.visible = _can_descend()
-	if down_stair_label.visible:
-		down_stair_label.position = _down_stair_point() + Vector2(-48, 45)
-
-
 func _nearest_open_spot() -> Dictionary:
 	var points: Array = spacious_geometry.floors[floor_index].service
 	var best_index := -1
 	var best_position := Vector2(-1000, -1000)
 	var best_distance := INF
 	var total := _floor_task_count(floor_index)
+	var matched := false
 	for index in range(mini(total, points.size())):
 		if _is_task_done(floor_index, index):
 			continue
 		var position := _vector_from_array(points[index])
 		var distance := player.position.distance_to(position)
-		if distance < best_distance:
+		var preferred := distance <= INTERACT_DISTANCE and _tool_matches(index)
+		if (preferred and not matched) or (preferred == matched and distance < best_distance):
+			matched = preferred
 			best_distance = distance
 			best_index = index
 			best_position = position
@@ -1065,6 +1152,9 @@ func _polygon_from_arrays(vertices: Array) -> PackedVector2Array:
 func _process(delta: float) -> void:
 	SCENE_ALIGNED_CHARACTER.align_feet(player)
 	_update_prop_visuals()
+	atmosphere.near_note = player.position.distance_to(ATMOSPHERE.LOG_SPOTS[floor_index]) < 280
+	atmosphere.discovered = bool(notes_found & (1 << floor_index))
+	atmosphere.muted = working or dismantle_mode
 	if not ambient.playing and ambient.stream != null:
 		ambient.play()
 	if not gameplay_music.playing and gameplay_music.stream != null:
@@ -1212,6 +1302,30 @@ func _play_character_animation(prefix: String) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if note_overlay.visible:
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_Q, KEY_ESCAPE]:
+			_close_note()
+			get_viewport().set_input_as_handled()
+		return
+	if not working and not dismantle_mode:
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_Q:
+			_read_note()
+			return
+		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			var hit := _screen_to_level(event.position)
+			if atmosphere.near_note and hit.distance_to(ATMOSPHERE.LOG_SPOTS[floor_index]) < 52:
+				_read_note()
+				return
+			var services: Array = spacious_geometry.floors[floor_index].service
+			for index in range(services.size()):
+				var station := _vector_from_array(services[index])
+				if station.distance_to(hit) >= 45:
+					continue
+				if floor_index == 6 and station.distance_to(player.position) <= TOP_FLOOR_CONFIG.INTERACT_RANGE:
+					_open_top_console(index)
+				elif floor_index < 6 and not _is_task_done(floor_index,index) and station.distance_to(player.position) <= INTERACT_DISTANCE:
+					_open_challenge(index)
+				return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.physical_keycode == KEY_F:
 			toggle_floor_map()
@@ -1238,6 +1352,28 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if get_tree().paused:
+		return
+	if event is InputEventKey and event.pressed and not event.echo:
+		var key: int = event.physical_keycode if event.physical_keycode else event.keycode
+		if bag.visible or log_overlay.visible:
+			if key in [KEY_ESCAPE,KEY_B,KEY_I] and bag.visible:
+				_close_collection()
+			elif key == KEY_ESCAPE and log_overlay.visible:
+				repair_log.hide()
+			elif bag.visible and key >= KEY_1 and key <= KEY_5:
+				_equip_tool(key-KEY_1)
+			get_viewport().set_input_as_handled()
+			return
+		if not working and not dismantle_mode:
+			if key in [KEY_B,KEY_I]:
+				_dock_action(6)
+				get_viewport().set_input_as_handled()
+				return
+			if key >= KEY_1 and key <= KEY_5:
+				_dock_action(key-KEY_1)
+				get_viewport().set_input_as_handled()
+				return
 	if challenge_overlay.visible:
 		if event is InputEventKey and event.pressed and not event.echo and (event.keycode == KEY_ESCAPE or event.physical_keycode == KEY_ESCAPE):
 			_close_challenge()
@@ -1456,14 +1592,27 @@ func _open_challenge(task_index: int) -> void:
 		challenge_close_button.position.x -= 120.0
 	repair_interaction.configure(floor_index, task_index)
 	challenge_art_overlay.configure(floor_index, task_index, repair_interaction, native_size, challenge_art.texture)
-	challenge_art.visible = not (floor_index in [1, 2, 3] and task_index == 1)
+	challenge_art.visible = not (floor_index in [1, 2, 3, 5] and task_index == 1)
 	challenge_idle_seconds = 0.0
 	challenge_error_seconds = 0.0
+	_focus_station(true)
+	if panel_tween and panel_tween.is_valid():
+		panel_tween.kill()
+	challenge_overlay.modulate.a = 0.0
+	challenge_art_mount.pivot_offset = challenge_art_mount.size*0.5
+	challenge_art_mount.scale = Vector2.ONE*0.88
+	panel_tween = create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	panel_tween.tween_property(challenge_overlay,"modulate:a",1.0,0.32).set_delay(0.09)
+	panel_tween.tween_property(challenge_art_mount,"scale",Vector2.ONE,0.4)
 	challenge_overlay.show()
+	queue_redraw()
 	_play_sfx("ui/manual_page.wav", -10.0)
 
 
 func _close_challenge() -> void:
+	if repair_interaction.finished:
+		return
+	_focus_station(false)
 	challenge_overlay.hide()
 	challenge_art_overlay.force_hide_hint()
 	active_task_index = -1
@@ -1537,8 +1686,7 @@ func _update_top_floor() -> void:
 			prompt_label.text = "要回到下一层看看吗？"
 		else:
 			prompt_label.text = top_console.stage_hint()
-	_set_world_hint_visible(not top_console.visible)
-	_update_hud()
+	_set_world_hint_visible(not top_console.visible and can_act and world_has_moved)
 	queue_redraw()
 
 
@@ -1582,6 +1730,7 @@ func _on_top_finished(result: Dictionary) -> void:
 		GameData.completed_levels.append(7)
 	GameData.current_level = 7
 	GameData.top_floor_record = result.duplicate(true)
+	_light_medal()
 	_update_hud()
 	state_changed.emit(export_state())
 	_show_medal()
@@ -1613,10 +1762,17 @@ func _complete_challenge() -> void:
 	await get_tree().create_timer(0.42).timeout
 	challenge_overlay.hide()
 	player.play(&"repair_front")
+	# Leave time to see the tool strike before the camera pulls back.
+	var return_delay := minf(0.35,repair_delay_seconds*0.5)
+	if return_delay > 0.02:
+		await get_tree().create_timer(return_delay).timeout
+	else:
+		return_delay = 0
+	_focus_station(false)
 	var floor_data: Dictionary = floors[floor_index]
 	var task_index: int = active_task_index
 	_play_sfx(floor_data.sounds[task_index], -9.0, 0.88)
-	await get_tree().create_timer(repair_delay_seconds).timeout
+	await get_tree().create_timer(repair_delay_seconds-return_delay).timeout
 	var before_count := _floor_completed_count(floor_index)
 	task_done[floor_index][task_index] = true
 	progress[floor_index] = _floor_completed_count(floor_index)
@@ -1628,7 +1784,11 @@ func _complete_challenge() -> void:
 		if is_instance_valid(partial_repair_overlay):
 			var material := partial_repair_overlay.material as ShaderMaterial
 			var reveal := create_tween()
+			var weights := _revealed_tasks()
 			reveal.tween_method(func(value: float) -> void:
+				var current := weights
+				current[task_index] = value - before_count
+				material.set_shader_parameter("task_reveal",current)
 				material.set_shader_parameter("completed_stages", value),
 				float(before_count), float(progress[floor_index]), minf(0.7, repair_transition_seconds))
 			await reveal.finished
@@ -1641,6 +1801,7 @@ func _complete_challenge() -> void:
 func _complete_floor() -> void:
 	floor_transitioning = true
 	working = true
+	_light_medal()
 	var repaired_overlay := Sprite2D.new()
 	repaired_overlay.name = "RepairTransition"
 	repaired_overlay.centered = false
@@ -1662,7 +1823,6 @@ func _complete_floor() -> void:
 	medal_levels[floor_index] = 2 if mistakes[floor_index] == 0 else 1
 	player.play(&"success_front")
 	_play_sfx("floor_07/full_success.wav" if floor_index == 6 else "ui/medal_unlock.wav")
-	_update_stair_labels()
 	_update_hud()
 	_show_medal()
 	state_changed.emit(export_state())
@@ -1691,11 +1851,14 @@ func _show_medal() -> void:
 	var result := "完美检修 · 发光徽章" if level == 2 else "修复完成 · 已取得徽章"
 	var detail := "本层所有操作均无失误。" if level == 2 else "本层完成修复；共修正 %d 次操作。" % mistakes[floor_index]
 	var route := "可以查看本层维修日志，也可以跳过直接进入下一层。" if floor_index < floors.size() - 1 else "主灯复明，可以返回各层查看维修成果。"
+	if floor_index == 6 and notes_found == 127:
+		route = "海面传来三次短闪。归潮号回家了，守塔人的七页手记终于合在了一起。"
 	award_detail.text = result + "\n" + detail + "\n" + route
 	_populate_knowledge_card()
 	medal_panel.visible = true
 	knowledge_panel.visible = false
 	medal_overlay.show()
+	medal_strip.z_index = 2
 
 
 func _populate_knowledge_card() -> void:
@@ -1728,6 +1891,7 @@ func _show_knowledge_card() -> void:
 
 func _close_medal() -> void:
 	medal_overlay.hide()
+	medal_strip.z_index = 0
 	# 维修日志：记录本层已完成，并把当前层推进到下一层
 	var current_floor_num := floor_index + 1
 	if current_floor_num not in GameData.completed_levels:
@@ -1750,6 +1914,7 @@ func _reset_floor() -> void:
 	progress[floor_index] = 0
 	mistakes[floor_index] = 0
 	medal_levels[floor_index] = 0
+	GameData.completed_levels.erase(floor_index+1)
 	active_task_index = -1
 	object_states[floor_index].clear()
 	_load_floor(floor_index)
@@ -1766,6 +1931,8 @@ func export_state() -> Dictionary:
 		done_copy.append(typed)
 	return {
 		"version": 2,
+		"keeper_notes": notes_found,
+		"equipped_tool": dock.equipped,
 		"floor_index": floor_index,
 		"progress": progress.duplicate(),
 		"task_done": done_copy,
@@ -1780,6 +1947,10 @@ func import_state(state: Dictionary) -> void:
 		return
 	if task_done.is_empty():
 		_init_task_done()
+	var tool := int(state.get("equipped_tool",-1))
+	dock.equipped = tool if tool >= 0 and tool < Bag.TOOLS.size() else -1
+	dock.queue_redraw()
+	notes_found = int(state.get("keeper_notes",0)) & 127
 	var incoming_done: Variant = state.get("task_done", [])
 	if incoming_done is Array and incoming_done.size() == floors.size():
 		task_done.clear()
@@ -1799,6 +1970,11 @@ func import_state(state: Dictionary) -> void:
 		if incoming is Array and incoming.size() == floors.size():
 			set(key, incoming.duplicate())
 	_sync_progress()
+	for i in range(floors.size()):
+		if not _floor_complete(i):
+			medal_levels[i] = 0
+		elif int(medal_levels[i]) <= 0:
+			medal_levels[i] = 2 if mistakes[i] == 0 else 1
 	# 恢复第七层综合控制台状态
 	var top_data: Variant = state.get("top_floor", {})
 	if top_data is Dictionary and not (top_data as Dictionary).is_empty():
@@ -1821,26 +1997,14 @@ func _first_open_index() -> int:
 
 
 func _update_hud() -> void:
-	var floor_data: Dictionary = floors[floor_index]
-	var current: int = _floor_completed_count(floor_index)
-	var total: int = floor_data.tasks.size()
-	title_label.text = floor_data.title
+	_refresh_medals()
 	if floor_index == 6:
-		var stages: int = top_console.stage_count()
-		progress_label.text = "塔顶调试  %d / 5　｜　徽章 %s" % [stages, "发光" if medal_levels[6] == 2 else "已取得" if medal_levels[6] == 1 else "未取得"]
-		for i in range(medal_icons.size()):
-			medal_icons[i].texture = _medal_texture(i, medal_levels[i])
-			medal_icons[i].modulate = Color.WHITE if i == floor_index else Color(0.85, 0.89, 0.94, 0.8)
 		return
-	if current < total:
-		var next_index := _first_open_index()
-		task_label.text = "待检修（%d/%d）：%s" % [current, total, floor_data.tasks[next_index]]
+	var next_index := _first_open_index()
+	if next_index >= 0:
+		task_label.text = "待检修（%d/%d）：%s" % [_floor_completed_count(floor_index),_floor_task_count(floor_index),floors[floor_index].tasks[next_index]]
 	else:
 		task_label.text = "修复完成：走到楼梯口继续探索"
-	progress_label.text = "检修进度  %d / %d　｜　徽章 %s" % [current, total, "发光" if medal_levels[floor_index] == 2 else "已取得" if medal_levels[floor_index] == 1 else "未取得"]
-	for i in range(medal_icons.size()):
-		medal_icons[i].texture = _medal_texture(i, medal_levels[i])
-		medal_icons[i].modulate = Color.WHITE if i == floor_index else Color(0.85, 0.89, 0.94, 0.8)
 
 
 func set_ambient(path: String) -> void:
@@ -1869,47 +2033,20 @@ func _play_sfx(relative_path: String, volume := -5.0, pitch := 1.0) -> void:
 func _draw() -> void:
 	if floors.is_empty():
 		return
-	var pulse := 1.0 + 0.12 * sin(Time.get_ticks_msec() / 180.0)
+	if working or dismantle_mode:
+		return
 	var points: Array = spacious_geometry.floors[floor_index].service
-	var total := _floor_task_count(floor_index)
-	var nearest := _nearest_open_spot()
-	for index in range(mini(total, points.size())):
-		var at := _vector_from_array(points[index])
-		if _is_task_done(floor_index, index):
-			_draw_done_marker(at)
-		else:
-			_draw_open_marker(at, index == nearest.index, pulse)
+	var bob := sin(Time.get_ticks_msec()/270.0)*3.0
+	for index in range(mini(_floor_task_count(floor_index),points.size())):
+		if not _is_task_done(floor_index,index):
+			var point := _vector_from_array(points[index]) + Vector2(0,-12+bob)
+			if _tool_matches(index):
+				Bag.Style.glow(self,point,Vector2(38,42),Color("ffc35eda"))
+			_draw_guiding_arrow(point)
 	if _can_ascend():
-		_draw_stair_marker(_up_stair_point(), true, true, pulse)
+		_draw_stair_marker(_up_stair_point(),true,bob)
 	if _can_descend():
-		_draw_stair_marker(_down_stair_point(), true, false, pulse)
-
-
-func _draw_open_marker(at: Vector2, emphasized: bool, pulse: float) -> void:
-	if emphasized:
-		var radius := 26.0 * pulse
-		draw_circle(at, radius + 6.0, Color(0.05, 0.12, 0.16, 0.55))
-		draw_circle(at, radius, Color(C_READY.r, C_READY.g, C_READY.b, 0.22))
-		draw_arc(at, radius, 0, TAU, 36, Color.WHITE, 4.0)
-		draw_arc(at, radius - 3.0, 0, TAU, 36, C_READY, 2.5)
-		var bob := sin(Time.get_ticks_msec() / 270.0) * 3.0
-		_draw_guiding_arrow(at + Vector2(0, -22.0 + bob))
-	else:
-		var r := 15.0
-		draw_circle(at, r + 3.0, Color(0.05, 0.12, 0.16, 0.45))
-		draw_circle(at, r, Color(C_READY.r, C_READY.g, C_READY.b, 0.16))
-		draw_arc(at, r, 0, TAU, 30, Color(C_READY.r, C_READY.g, C_READY.b, 0.85), 2.5)
-
-
-func _draw_done_marker(at: Vector2) -> void:
-	var r := 14.0
-	draw_circle(at, r + 2.0, Color(0.05, 0.12, 0.12, 0.45))
-	draw_circle(at, r, Color(C_DONE.r, C_DONE.g, C_DONE.b, 0.18))
-	draw_arc(at, r, 0, TAU, 30, C_DONE, 2.5)
-	var a := at + Vector2(-6, 0)
-	var b := at + Vector2(-1, 6)
-	var c := at + Vector2(7, -5)
-	draw_polyline(PackedVector2Array([a, b, c]), C_DONE, 2.5, true)
+		_draw_stair_marker(_down_stair_point(),false,bob)
 
 
 func _draw_guiding_arrow(cursor: Vector2) -> void:
@@ -1928,14 +2065,8 @@ func _draw_guiding_arrow(cursor: Vector2) -> void:
 	draw_polyline(outline, Color("fff0bd"), 1.4, true)
 
 
-func _draw_stair_marker(at: Vector2, active: bool, upward: bool, pulse: float) -> void:
-	var ink := Color("ffd570") if active else Color(0.65, 0.72, 0.82, 0.58)
-	draw_circle(at, 33.0 * pulse, Color(ink.r, ink.g, ink.b, 0.15))
-	draw_arc(at, 33.0 * pulse, 0, TAU, 40, ink, 3.0)
+func _draw_stair_marker(at: Vector2, upward: bool, bob: float) -> void:
 	var tip := -16.0 if upward else 16.0
-	var triangle := PackedVector2Array([
-		at + Vector2(0, tip),
-		at + Vector2(-13, -tip * 0.2),
-		at + Vector2(13, -tip * 0.2)
-	])
-	draw_colored_polygon(triangle, ink)
+	var center := at + Vector2(0,bob)
+	var triangle := PackedVector2Array([center+Vector2(0,tip),center+Vector2(-13,-tip*0.2),center+Vector2(13,-tip*0.2)])
+	draw_colored_polygon(triangle, Color("ffd570"))

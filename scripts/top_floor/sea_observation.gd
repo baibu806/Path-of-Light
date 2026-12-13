@@ -116,6 +116,10 @@ func _lit() -> bool:
 	return false
 
 
+func _fault(i: int) -> bool:
+	return i < host.state.inspection.statuses.size() and host.state.inspection.statuses[i] == "yellow"
+
+
 # ---------- 绘制 ----------
 func _draw() -> void:
 	# 海面背景
@@ -145,6 +149,12 @@ func _draw() -> void:
 	var center_angle := bearing + drift_offset
 	var sweep := sin(time / period * TAU) * SWEEP_AMPLITUDE
 	var jitter := sin(time * 22.0) * shake * 8.0
+	if _fault(0):
+		jitter += sin(time*17)*1.3
+	if _fault(3):
+		sweep += sin(time*4)*2.0
+	if _fault(4):
+		center_angle += 2.5
 	var beam_angle := center_angle + sweep + jitter
 	var spot := _pos_at(beam_angle, RADIUS * 0.88)
 
@@ -155,11 +165,15 @@ func _draw() -> void:
 		brightness = 0.75
 	if host.state.ignition.main_lit:
 		brightness = 1.0
+	if _fault(1):
+		brightness *= 0.92 + 0.07*sin(time*2)
+	if _fault(2):
+		brightness *= 0.72 + 0.23*sin(time*9)
 	var beam_col: Color = CFG.WARM if host.state.ignition.main_lit else CFG.GOLD
 	if lit:
 		_draw_beam(beam_angle, RADIUS * 0.88, Color(beam_col.r, beam_col.g, beam_col.b, 0.16 * brightness))
 		# 光斑
-		var spot_size := 46.0 + shake * 14.0
+		var spot_size := 46.0 + shake * 14.0 + (22.0 if _fault(5) else 0.0)
 		var spot_col := Color(beam_col.r, beam_col.g, beam_col.b, 0.55 * brightness)
 		draw_circle(spot, spot_size * 0.6, Color(spot_col.r, spot_col.g, spot_col.b, 0.25))
 		draw_circle(spot, spot_size * 0.4, spot_col)
@@ -248,6 +262,10 @@ func _draw_ship() -> void:
 	var alpha := 1.0
 	if response_phase == "flicker":
 		alpha = 0.4 + 0.6 * (0.5 + 0.5 * sin(time * 6.0))
+	if response_phase == "stable" or bool(host.state.ignition.main_lit):
+		var phase := fposmod(time,3.6)
+		alpha = 1.0 if phase < 1.8 and fposmod(phase,0.6) < 0.28 else 0.28
+		draw_circle(pos,23,Color(1,0.72,0.34,0.22*alpha))
 	var col := Color(1.0, 0.55, 0.4, alpha)
 	draw_circle(pos, 8, col)
 	draw_arc(pos, 12, 0, TAU, 16, Color(1, 0.6, 0.4, alpha * 0.5), 2)

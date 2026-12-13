@@ -1,5 +1,7 @@
 extends Control
 
+signal optics_started
+
 const UI_FONT := preload("res://assets/fonts/HarmonyOS_Sans_SC_Medium.ttf")
 const HINT_FONT := preload("res://assets/fonts/SourceHanSerifSC-SemiBold.otf")
 const TOOL_ATLAS := preload("res://assets/ui/interaction_tool_cutouts_v1.png")
@@ -77,6 +79,7 @@ var scraping := false
 var scrape_time := 0.0
 var scrape_target_index := -1
 var scrape_distance := 0.0
+var scrape_amount := [0.0,0.0,0.0,0.0]
 var scrape_previous := Vector2.ZERO
 var scrape_index := -1
 var held_dial := false
@@ -96,11 +99,23 @@ var task_id := 0
 var pipe_network: Control
 var circuit_network: Control
 var gear_train: Control
+var optics := preload("res://scripts/optical_bench.gd").new()
+
+
+func _begin_optics(reflection: bool) -> void:
+	optics.reset(reflection)
+	optics.show()
+	optics_started.emit()
+	queue_redraw()
 
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	clip_contents = false
+	add_child(optics)
+	optics.hide()
+	optics.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	optics.solved.connect(func() -> void: interaction._finish())
 
 
 func configure(floor_number: int, task_number: int, target_interaction: Control, native_size: Vector2, artwork: Texture2D) -> void:
@@ -108,8 +123,11 @@ func configure(floor_number: int, task_number: int, target_interaction: Control,
 	interaction = target_interaction
 	image_size = native_size
 	panel_texture = artwork
+	scrape_amount.fill(0.0)
 	floor_id = floor_number
 	task_id = task_number
+	if not interaction.mirrors_installed.is_connected(_begin_optics):
+		interaction.mirrors_installed.connect(_begin_optics.bind(true))
 	if pipe_network == null:
 		pipe_network = PIPE_NETWORK.new()
 		pipe_network.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -125,6 +143,9 @@ func configure(floor_number: int, task_number: int, target_interaction: Control,
 		gear_train.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		add_child(gear_train)
 		gear_train.solved.connect(func() -> void: interaction._finish())
+	optics.hide()
+	if floor_number == 5 and task_number == 1:
+		_begin_optics(false)
 	pipe_network.visible = floor_number == 1 and task_number == 1
 	circuit_network.visible = floor_number == 2 and task_number == 1
 	gear_train.visible = floor_number == 3 and task_number == 1
@@ -231,7 +252,7 @@ func _single_tool() -> bool:
 func _draw() -> void:
 	if interaction == null or layout.is_empty():
 		return
-	if (pipe_network != null and pipe_network.visible) or (circuit_network != null and circuit_network.visible) or (gear_train != null and gear_train.visible):
+	if optics.visible or (pipe_network != null and pipe_network.visible) or (circuit_network != null and circuit_network.visible) or (gear_train != null and gear_train.visible):
 		return
 	var kind := str(interaction.config.kind)
 	var points: Array = layout.points
@@ -242,6 +263,14 @@ func _draw() -> void:
 		_draw_lens_installation_state()
 	if floor_id == 0 and task_id == 0:
 		for repaired_index in range(points.size()):
+			if scrape_amount[repaired_index] > 0 and not interaction.is_step_done(repaired_index):
+				_draw_repaired_foundation_region(repaired_index,scrape_amount[repaired_index])
+			if scrape_index == repaired_index and scrape_distance > 0:
+				var progress := clampf(scrape_distance / (80.0 * _scale()), 0, 1)
+				draw_arc(hotspot(repaired_index), 35 * _scale(), -PI/2, TAU*progress-PI/2, 36, Color("ffdb90"), 4, true)
+				for k in range(6):
+					var flake := Vector2.from_angle(k * 2.4) * (9 + progress * 24)
+					draw_circle(scrape_previous + flake, 2.2, Color("deeff3"))
 			if interaction.is_step_done(repaired_index):
 				_draw_repaired_foundation_region(repaired_index)
 	if floor_id == 0 and task_id == 1:
@@ -592,10 +621,10 @@ func _draw_scrape_action(at: Vector2, progress: float) -> void:
 	_draw_scraper(at + Vector2(lerpf(-radius, radius, cleared), -radius * 0.45))
 
 
-func _draw_repaired_foundation_region(index: int) -> void:
+func _draw_repaired_foundation_region(index: int, amount := 1.0) -> void:
 	var repaired_centers := [Vector2(305, 350), Vector2(1010, 455), Vector2(260, 785), Vector2(620, 620)]
 	var sample_center: Vector2 = repaired_centers[index]
-	var visible_radius := 45.0 if index < 3 else 62.0
+	var visible_radius := (45.0 if index < 3 else 62.0)*sqrt(amount)
 	var feather_radius := visible_radius + 12.0
 	var screen_center := _panel_point(layout.points[index])
 	var scale_factor := _scale()
@@ -643,19 +672,23 @@ func _draw_sequence_material_changes(completed: int) -> void:
 		return
 	var gap := _panel_point([535, 475])
 	var unit := _scale()
-	if completed >= 1:
+	if interaction.is_step_done(0):
+		_draw_tool_cutout("石料",gap,1.0,67)
 		# 柔和暖灰柔光表示初步填补，羽化无硬边。
 		_soft_ellipse(gap, 33.0 * unit, 27.0 * unit, Color("b8b0a4", 0.66))
 		draw_line(gap + Vector2(-30, 5) * unit, gap + Vector2(28, 5) * unit, Color("adb9b8"), 3 * unit)
-	if completed >= 2:
+	if interaction.is_step_done(1):
 		var scrape := _panel_point([485, 428])
 		draw_arc(scrape, 34 * unit, PI * 0.15, PI * 1.55, 22, Color("d8c6a4"), 5 * unit)
 		draw_line(scrape + Vector2(-26, 11) * unit, scrape + Vector2(26, -14) * unit, Color("8dabb2"), 4 * unit)
-	if completed >= 3:
+	if interaction.is_step_done(2):
+		_soft_circle(_panel_point([545,390]),21*unit,Color("ffdb9440"))
+	if interaction.is_step_done(3):
 		# 砂浆色柔光表示填补完成，与石料一体。
 		_soft_ellipse(gap, 30.0 * unit, 24.0 * unit, Color("c9bfa8", 0.6))
-	if completed >= 4:
-		draw_rect(Rect2(gap + Vector2(-31, -25) * unit, Vector2(62, 50) * unit), Color("a69670"), false, 6 * unit)
+		for i in range(19):
+			var v := Vector2.from_angle(i*TAU/19)
+			draw_circle(gap+Vector2(28,24)*v*unit,(3+i%3)*unit,Color("b4a583ad"))
 
 
 func _draw_align_marker(place: Vector2, index: int) -> void:
@@ -675,16 +708,7 @@ func _draw_align_marker(place: Vector2, index: int) -> void:
 
 
 func _draw_help_button() -> void:
-	# Soft backing disc, brass ring, then a simple light-bulb glyph.
-	draw_circle(HELP_POS, HELP_RADIUS + 4.0, Color(0.02, 0.08, 0.12, 0.7))
-	draw_circle(HELP_POS, HELP_RADIUS, Color("2a3b46"))
-	draw_arc(HELP_POS, HELP_RADIUS, 0, TAU, 40, C_WAIT, 4.0)
-	draw_arc(HELP_POS, HELP_RADIUS - 5.0, 0, TAU, 40, Color("ffe1a0"), 2.0)
-	var bulb_color := Color("ffe9b0")
-	draw_arc(HELP_POS + Vector2(0, -4), 11.0, PI, TAU, 20, bulb_color, 3.0)
-	draw_rect(Rect2(HELP_POS + Vector2(-5, 6), Vector2(10, 5)), bulb_color)
-	draw_line(HELP_POS + Vector2(-6, 15), HELP_POS + Vector2(6, 15), bulb_color, 2.5)
-	draw_string(UI_FONT, HELP_POS + Vector2(26, 8), "提示", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color("ffe1a0"))
+	preload("res://scripts/repair_panel_style.gd").help_button(self, HELP_POS)
 
 
 func _draw_hint() -> void:
@@ -705,7 +729,7 @@ func _draw_hint() -> void:
 
 
 func _gui_input(event: InputEvent) -> void:
-	if interaction == null or interaction.finished or (scraping and not (floor_id == 0 and task_id == 0)):
+	if optics.visible or interaction == null or interaction.finished or (scraping and not (floor_id == 0 and task_id == 0)):
 		return
 	var kind := str(interaction.config.kind)
 	if kind not in ["sequence", "drag", "align", "dial"]:
@@ -836,13 +860,14 @@ func _update_foundation_scrape(point: Vector2) -> void:
 			break
 	if candidate != scrape_index:
 		scrape_index = candidate
-		scrape_distance = 0.0
+		scrape_distance = scrape_amount[candidate]*80.0*_scale() if candidate >= 0 else 0.0
 		scrape_previous = point
 		return
 	if candidate < 0:
 		return
 	scrape_distance += minf(point.distance_to(scrape_previous), 25.0 * _scale())
 	scrape_previous = point
+	scrape_amount[candidate] = clampf(scrape_distance/(80.0*_scale()),0,1)
 	if scrape_distance >= 80.0 * _scale():
 		scrape_index = -1
 		scrape_distance = 0.0

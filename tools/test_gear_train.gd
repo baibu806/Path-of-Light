@@ -25,6 +25,12 @@ func _initialize() -> void:
 	assert(train.angles[0] > 0 and train.angles[1] < 0 and train.angles[2] > 0)
 	train.reset()
 	assert(not train.running and train.slots == [-1, -1, -1])
+	_click(train,Vector2(300,485),true)
+	_click(train,Vector2(340,485),false)
+	assert(train.reverse_train)
+	train.slots = [2,1,0]
+	var fast: Dictionary = train.transmission()
+	assert(fast.valid and is_equal_approx(fast.speeds[2],1.8))
 	train.free()
 	print("GEAR_TRAIN_UI_OK")
 	quit()

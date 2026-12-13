@@ -3,6 +3,7 @@ extends Control
 const UI_FONT := preload("res://assets/fonts/HarmonyOS_Sans_SC_Medium.ttf")
 
 signal solved
+signal mirrors_installed
 signal mistake(message: String)
 signal step_completed
 
@@ -32,7 +33,7 @@ const TASKS := [
 	[
 		{"kind": "drag", "instruction": "用软布擦拭镜面上的四处盐雾，顺序任意。", "parts": ["软布", "软布", "软布", "软布"], "targets": ["左上", "右上", "左下", "右下"]},
 		{"kind": "sequence", "drag_steps": [0, 1, 2], "instruction": "移动放大镜，检查镜片裂纹，顺序任意。", "items": ["左镜", "中镜", "右镜"]},
-		{"kind": "drag", "instruction": "从下方托盘取三片镜片，装入空镜位，顺序任意。", "parts": ["第一镜片", "第二镜片", "第三镜片"], "targets": ["入射位", "转折位", "出射位"]}
+		{"kind": "drag", "instruction": "装好三片镜片，再转动镜面引光。", "reflect": true, "parts": ["第一镜片", "第二镜片", "第三镜片"], "targets": ["入射位", "转折位", "出射位"]}
 	],
 	[
 		{"kind": "align", "instruction": "移动光源的横向、纵向位置到刻线。", "labels": ["水平位置", "垂直位置"], "targets": [36, 67], "tolerance": 5},
@@ -403,10 +404,12 @@ func _complete_step(index: int) -> void:
 	stage = completed_count()
 	mistake_streak = 0
 	queue_redraw()
-	if stage == _step_count():
-		_finish()
-	else:
+	if stage < _step_count():
 		step_completed.emit()
+	elif config.get("reflect", false):
+		mirrors_installed.emit()
+	else:
+		_finish()
 
 
 func _drop_drag(index: int, point: Vector2) -> void:
