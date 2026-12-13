@@ -9,9 +9,9 @@ import numpy as np
 
 
 RATE = 44100
-ROOT = Path(r"C:\Users\jiahe\Desktop\游戏作业")
-MASTER = ROOT / "Audio" / "SFX"
-GODOT = ROOT / "Godot_遗迹光路" / "assets" / "audio" / "sfx"
+ROOT = Path(__file__).resolve().parents[1]
+MASTER = ROOT / "build" / "Audio" / "SFX"
+GODOT = ROOT / "assets" / "audio" / "sfx"
 RNG = np.random.default_rng(20261021)
 
 
@@ -90,6 +90,9 @@ def write(relpath: str, data, description: str, loop=False):
     manifest.append({"file": relpath.replace("\\", "/"), "description": description, "loop": loop})
 
 
+# Only the copy under assets/ should be imported or exported by Godot.
+MASTER.parent.mkdir(parents=True, exist_ok=True)
+(MASTER.parent / ".gdignore").touch(exist_ok=True)
 manifest = []
 
 # Interface and progression.
@@ -161,5 +164,5 @@ for destination in (MASTER / "SFX_MANIFEST.json", GODOT / "SFX_MANIFEST.json"):
     destination.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
 print(f"Generated {len(manifest)} original sound effects")
-print(MASTER)
-print(GODOT)
+print(MASTER.relative_to(ROOT))
+print(GODOT.relative_to(ROOT))

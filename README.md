@@ -15,9 +15,9 @@
 ## 游戏特色
 
 - **完整的叙事闭环**：标题界面 → 开场动画 → 七层检修 → 结尾动画，含存档、暂停与返回标题流程。
-- **22 个手工设计的检修任务**：零件拖拽、按序检查、旋钮对准、双参数校准四种交互方式，对应真实维修逻辑。
+- **22 项检修任务**涵盖管件选配与查漏、电路接线、齿轮传动、镜组引光和塔顶综合调试。
 - **故障态 / 修复态双场景**：每层完成后整层背景由故障态切换为修复态，配合自定义着色器呈现修复过渡。
-- **三级徽章评价**：根据本层失误次数结算"未取得 / 已取得 / 发光"徽章，零失误才能拿到发光徽章，鼓励反复挑战。
+- **楼层进度与评级**分开显示。每完成一层，顶部点亮一枚徽章。结算页会区分普通与完美检修。
 - **拆装模式**：全楼 102 件透明独立物件均可取下、拖动、复位，可自由检查灯塔内部构造。
 - **原创音频**：45 个原创 UI、脚步、环境与维修音效，搭配凯尔特风格开场与结尾配乐。
 - **低配置友好**：采用 Godot GL Compatibility 渲染器，老旧电脑也能流畅运行。
@@ -45,6 +45,10 @@
 | 方向键 / WASD | 在楼层内移动 |
 | E / 空格 | 靠近检修点时打开维修面板；在楼梯口上下楼 |
 | 鼠标 | 在维修面板中拖拽、点选、旋钮和参数调节 |
+| B / I | 打开或收起背包，查看工具用途与已收集的手记 |
+| 1–5 | 选择工具，适用的检修点会亮起柔光 |
+| Q | 靠近手记时阅读，再按一次合上 |
+| F | 打开或关闭楼层地图 |
 | Esc | 暂停游戏、关闭维修面板、跳过过场视频 |
 | M | 进入 / 退出拆装模式 |
 | Tab（拆装模式） | 切换当前可操作的物件 |
@@ -54,7 +58,7 @@
 
 ### 七层检修任务（共 22 个）
 
-第一至六层每层 3 个任务，第七层 4 个。全部完成后本层才会切换为修复态并开放上层楼梯。
+前六层每层有 3 个检修点，同层可以自由选择先后顺序。完成单项时会显示对应的局部修复，整层修好后开放楼梯。塔顶的 4 项操作由综合控制台和海面观测页共同完成。
 
 | 楼层 | 任务数 | 检修内容 |
 | --- | --- | --- |
@@ -64,17 +68,17 @@
 | 第四层 · 齿轮 | 3 | 卡滞诊断、更换齿轮、空载调速 |
 | 第五层 · 镜片 | 3 | 擦除盐雾、裂损检查、安装镜片 |
 | 第六层 · 焦距 | 3 | 光源定位、镜组校准、温度测试 |
-| 第七层 · 主灯 | 4 | 系统回传、闪灯校验、航道方位、启动 |
+| 第七层 · 主灯 | 4 | 全塔巡检、灯质、方位与配重、观测回闪并点火 |
 
 ### 徽章评价
 
 | 状态 | 判定条件 |
 | --- | --- |
 | 未取得 | 本层任务尚未全部完成 |
-| 已取得 | 本层任务完成，但出现过一次或更多操作失误 |
-| 发光 | 本层所有任务均无失误完成 |
+| 已取得 | 完成检修并获得普通评级 |
+| 发光 | 前六层无失误，塔顶满足完美通关条件 |
 
-装错零件、次序错误会记录一次失误；参数未进入安全区时可以继续调整，不扣分。失误不会阻断通关，维修面板中停顿 7 秒会出现一句温和的操作提示。
+前六层的失误以检修面板判定为准。塔顶还会根据下层隐患、光束漂移和设备参数判定是否完美通关。
 
 ### 楼层与进度
 
@@ -101,13 +105,13 @@
 
 ### 方法二：测试包一键启动
 
-双击工程目录中的 `开始测试.cmd` 即可启动，具体测试事项见 `队员测试说明.md`。
+Windows 测试包包含与工程目录同级的 Godot 4.7.2。解压后双击 `开始测试.cmd`，具体操作见 `队员测试说明.md`。单独克隆仓库时使用方法一。
 
 ### 系统要求
 
 - 操作系统：Windows 10/11、macOS 或 Linux
 - 显卡：支持 OpenGL 3.3 / OpenGL ES 3.0（GL Compatibility 渲染器，核显与老旧显卡均可运行）
-- 磁盘空间：约 600 MB（含交付参考包与过场视频）
+- 磁盘空间：请为源码、美术资源、视频与本机 Godot 导入缓存预留空间
 
 ## 项目结构
 
@@ -122,10 +126,17 @@ Godot 工程根目录/
 │   ├── lighthouse_game.tscn     # 七层核心玩法场景
 │   ├── asset_gallery.tscn       # 素材检查器
 │   └── character_animation_preview.tscn  # 角色动画检查场景
-├── scripts/                     # GDScript 逻辑（8 个脚本，约 3200 行）
+├── scripts/                     # GDScript 游戏逻辑
 │   ├── game_shell.gd            # 标题流程、存档、过场视频
 │   ├── lighthouse_game.gd       # 楼层、移动、碰撞、楼梯、徽章
-│   ├── repair_interaction.gd    # 22 个检修任务的操作规则
+│   ├── floor_collision.gd       # 楼层碰撞多边形与足迹检测
+│   ├── save_store.gd            # 存档写入与备份恢复
+│   ├── save_progress.gd         # 任务进度、徽章与旧存档转换
+│   ├── keeper_bag.gd / keeper_dock.gd  # 背包与快捷栏
+│   ├── repair_interaction.gd    # 通用检修操作规则
+│   ├── pipe_network.gd / circuit_network.gd  # 管路和电路
+│   ├── gear_train_puzzle.gd / optical_bench.gd  # 传动和光路
+│   ├── top_floor/               # 塔顶综合控制台与海面观测
 │   ├── repair_art_overlay.gd    # 维修画面热点与状态显示
 │   ├── scene_aligned_character.gd  # 场景角色对齐
 │   ├── asset_gallery.gd         # 素材检查器逻辑
@@ -142,13 +153,12 @@ Godot 工程根目录/
 │   ├── data/                    # 任务与几何 JSON 配置
 │   └── fonts/                   # 中文字体
 ├── tools/                       # 自动化测试与资源构建脚本
-├── docs/                        # 设计文档
-└── 交付/                         # 开场/结尾动画参考包与压缩包
+└── docs/                        # 设计文档
 ```
 
 ## 技术栈
 
-- **Godot Engine 4.7.2** + **GDScript**（8 个脚本，共约 3200 行）
+- **Godot Engine 4.7.2** + **GDScript**
 - 渲染：GL Compatibility（OpenGL），基准画布 1536 × 1024
 - 过场视频：Ogg Theora / Vorbis（`.ogv`，1536 × 864，30 fps）
 - 音频：WAV PCM 16-bit 44.1 kHz、MP3
@@ -164,17 +174,45 @@ Godot 工程根目录/
 
 ## 自动化测试
 
-工程 `tools/` 目录提供多套自动化检查，可在 Godot 编辑器中直接运行：
+在仓库根目录使用 PowerShell 运行测试。脚本优先使用 `-Godot` 参数或 `GODOT_BIN` 环境变量指定的可执行文件，也能识别 Windows 测试包旁的引擎和 PATH 中的 `godot`。首次运行自动导入资源。若本机编辑器设置目录不可写，可在可写目录单独解压一份 Windows 引擎，在该副本旁新建空文件 `_sc_`，再用 `-Godot` 指向副本。
+
+```powershell
+./tools/run_tests.ps1
+./tools/run_tests.ps1 -Test test_save_recovery,test_top_save
+./tools/run_tests.ps1 -Godot 'C:\Godot\Godot_v4.7.2-stable_win64.exe' -Import
+```
+
+日志位于 `.godot/test-logs/<本次运行编号>/`。脚本会检查进程退出码、错误日志和每项测试的完成标记，任一检查失败时停止。默认每项限时 120 秒，可用 `-TimeoutSeconds` 调整。
 
 | 脚本 | 检查内容 |
 | --- | --- |
+| `test_save_recovery.gd` / `test_top_save.gd` | 备份恢复、旧存档、塔顶状态与维修日志 |
+| `test_keeper_bag.gd` / `test_lighthouse_details.gd` | 工具、手记、徽章与面板操作 |
 | `smoke_test_game.gd` | 22 个鼠标操作、移动、路径可达、徽章等级、楼梯锁定与上下楼全流程 |
 | `test_dismantle_game.gd` | 102 件独立物件的取下、拖动与复位 |
 | `test_cinematic_video.gd` | 开场 / 结尾视频播放、跳过与末帧 |
 | `test_polygon_geometry.gd` | 碰撞多边形几何 |
 | `verify_completion_systems.gd` | 任务完成与徽章结算系统 |
 | `verify_character_walk_frames.gd` | 角色行走帧与脚底对齐 |
-| `audit_repair_art.gd` / `audit_independent_components.py` | 维修面板与独立物件资源审计 |
+| `audit_repair_art.gd` | 七层原画尺寸与分区修复前后的变化 |
+| `audit_independent_components.py` | 单独运行的物件连通性检查，依赖 Pillow |
+
+## 开发与排查
+
+以下命令假定已把 Godot 4.7.2 加入 PATH。碰撞测试可以无窗口运行，截图需要图形渲染。
+
+```sh
+godot --headless --path . --script res://tools/benchmark_walkability.gd
+godot --path . --script res://tools/verify_one.gd -- 7:4
+godot --path . --script res://tools/capture_all_panels.gd
+godot --path . --script res://tools/capture_top_floor.gd
+```
+
+- 碰撞基准覆盖七层的 40,474 个坐标，输出判定结果校验值与三轮耗时中位数。比较同一版本的地图数据时，先核对校验值，再比较耗时。
+- 单项截图参数为从 1 开始的楼层和任务编号。预览写入 `.godot/previews/`，清理导入缓存前请另存需要保留的截图。
+- 游戏使用 `user://savegame.json`。程序先写入并检查临时文件，再保留上一份可用存档为 `.bak`。主文件缺失或 JSON 无法解析时自动尝试备份。过场测试和截图模式不写入玩家存档。
+- `tools/build_game_sfx_pack.py` 依赖 NumPy。运行会覆盖 `assets/audio/sfx/` 中的对应音效和清单，另存一份到 `build/Audio/SFX/`。测试游戏无需重建音效。
+- 脚本及其 `.uid` 一起纳入版本控制。保留资源旁的 `.import` 参数，本机生成的 `.godot/` 不提交。
 
 ## 当前状态
 

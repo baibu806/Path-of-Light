@@ -2,7 +2,8 @@ extends Node
 
 const GAME_SCENE := preload("res://scenes/lighthouse_game.tscn")
 const UI := preload("res://scripts/ui_typography.gd")
-const SAVE_PATH := "user://savegame.json"
+const SaveStore := preload("res://scripts/save_store.gd")
+const SaveProgress := preload("res://scripts/save_progress.gd")
 const UI_ROOT := "res://assets/ui/Global/"
 const SYSTEM_UI := UI_ROOT + "System_Screens/"
 const OPENING_VIDEO_PATH := "res://assets/cinematic/video/opening.ogv"
@@ -13,6 +14,7 @@ const ENDING_MUSIC_PATH := "res://assets/audio/cinematic/ending_celtic_dawn_v1.m
 const DEFAULT_MASTER_VOLUME_DB := -10.0
 const MAX_MASTER_VOLUME_DB := -6.0
 
+var save_store := SaveStore.new()
 var game: Node2D
 var menu_layer: CanvasLayer
 var menu_root: Control
@@ -37,6 +39,9 @@ var volume_slider: HSlider
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--capture") or arg == "--debug-top":
+			save_store = SaveStore.new("")
 	_build_menu()
 	_build_opening()
 	_build_pause()
@@ -330,16 +335,21 @@ func _build_save_slots() -> void:
 func _refresh_save_slots() -> void:
 	if not is_instance_valid(save_status):
 		return
-	if FileAccess.file_exists(SAVE_PATH):
-		var state := _read_save()
-		var floor_number := clampi(int(state.get("floor_index", 0)) + 1, 1, 7)
+	var state := save_store.read()
+	if not state.is_empty():
+		var floor_number := clampi(SaveProgress.number(state.get("floor_index")) + 1, 1, 7)
 		save_status.text = "已有进度 · 第 %d 层 · 点击第一档覆盖保存" % floor_number
 	else:
 		save_status.text = "尚无存档 · 开始游戏后可在此保存"
 
 
 func _save_primary_slot() -> void:
-	_save_game()
+	if not is_instance_valid(game):
+		_refresh_save_slots()
+		return
+	if not _save_game():
+		save_status.text = "保存失败，请检查存储空间和写入权限。"
+		return
 	_refresh_save_slots()
 	save_status.text = "保存完成 · " + save_status.text
 
@@ -411,7 +421,7 @@ func _show_menu() -> void:
 	ending_complete = false
 	transition_fade.visible = false
 	opening_transitioning = false
-	continue_button.disabled = not FileAccess.file_exists(SAVE_PATH)
+	continue_button.disabled = save_store.read().is_empty()
 
 
 func _start_opening() -> void:
@@ -443,7 +453,11 @@ func _finish_opening() -> void:
 
 
 func _continue_game() -> void:
-	_start_game(_read_save())
+	var state := _read_save()
+	if state.is_empty():
+		continue_button.disabled = true
+		return
+	_start_game(state)
 
 
 func _start_game(state: Dictionary) -> void:
@@ -456,7 +470,6 @@ func _start_game(state: Dictionary) -> void:
 	game.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(game)
 	move_child(game, 0)
-	game.state_changed.connect(_write_save)
 	game.pause_requested.connect(_pause_game)
 	game.game_completed.connect(_show_ending)
 	menu_root.visible = false
@@ -465,6 +478,8 @@ func _start_game(state: Dictionary) -> void:
 		game.import_state(state)
 	else:
 		_write_save(game.export_state())
+	# Loading a slot also emits state_changed. Don't rotate the backup just for reading.
+	game.state_changed.connect(_write_save)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -499,13 +514,15 @@ func _set_volume(value: float) -> void:
 	AudioServer.set_bus_volume_db(AudioServer.get_bus_index("Master"), value)
 
 
-func _save_game() -> void:
-	if is_instance_valid(game):
-		_write_save(game.export_state())
+func _save_game() -> bool:
+	return is_instance_valid(game) and _write_save(game.export_state())
 
 
 func _save_and_menu() -> void:
-	_save_game()
+	if not _save_game():
+		_show_save_slots()
+		save_status.text = "保存失败，游戏仍在暂停。请检查存储空间后重试。"
+		return
 	get_tree().paused = false
 	pause_root.visible = false
 	if is_instance_valid(game):
@@ -513,24 +530,20 @@ func _save_and_menu() -> void:
 	_show_menu()
 
 
-func _write_save(state: Dictionary) -> void:
-	state = state.duplicate(true)
-	state["master_volume_db"] = volume_slider.value
-	var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
-	if file != null:
-		file.store_string(JSON.stringify(state, "  "))
+func _write_save(state: Dictionary) -> bool:
+	var error := save_store.write(state, volume_slider.value)
+	if error != OK:
+		push_error("无法保存游戏进度 " + error_string(error))
+	return error == OK
 
 
 func _read_save() -> Dictionary:
-	if not FileAccess.file_exists(SAVE_PATH):
-		return {}
-	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(SAVE_PATH))
-	if parsed is Dictionary:
-		var saved_volume := clampf(float(parsed.get("master_volume_db", DEFAULT_MASTER_VOLUME_DB)), -45.0, MAX_MASTER_VOLUME_DB)
-		volume_slider.value = saved_volume
-		_set_volume(saved_volume)
-		return parsed
-	return {}
+	var state := save_store.read()
+	var volume: Variant = state.get("master_volume_db", DEFAULT_MASTER_VOLUME_DB)
+	if typeof(volume) in [TYPE_FLOAT, TYPE_INT] and is_finite(float(volume)):
+		volume_slider.value = clampf(float(volume), -45.0, MAX_MASTER_VOLUME_DB)
+		_set_volume(volume_slider.value)
+	return state
 
 
 func _show_ending(state: Dictionary) -> void:
@@ -577,5 +590,5 @@ func _capture_shell(filename: String) -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 	var image := get_viewport().get_texture().get_image()
-	image.save_png("res://docs/" + filename)
-	get_tree().quit()
+	var error := preload("res://tools/capture_output.gd").save(image, filename)
+	get_tree().quit(0 if error == OK else 1)

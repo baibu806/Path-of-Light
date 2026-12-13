@@ -1,0 +1,20 @@
+# Keep Godot source and imported resource metadata stable across platforms.
+*.gd text eol=lf
+*.gdshader text eol=lf
+*.godot text eol=lf
+*.tscn text eol=lf
+*.tres text eol=lf
+*.uid text eol=lf
+*.import text eol=lf
+*.json text eol=lf
+*.py text eol=lf
+*.md text eol=lf
+*.ps1 text eol=lf
+*.cmd text eol=crlf
+*.png binary
+*.jpg binary
+*.wav binary
+*.mp3 binary
+*.ogv binary
+*.ttf binary
+*.otf binary

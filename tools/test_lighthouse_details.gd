@@ -1,5 +1,7 @@
 extends SceneTree
 
+const Capture := preload("res://tools/capture_output.gd")
+
 func _initialize() -> void:
 	run.call_deferred()
 
@@ -15,7 +17,7 @@ func run() -> void:
 		await process_frame
 		if "--preview" in OS.get_cmdline_user_args() and i in [1,4]:
 			await RenderingServer.frame_post_draw
-			root.get_texture().get_image().save_png("res://../room_%d.png" % (i+1))
+			Capture.save(root.get_texture().get_image(), "room_%d.png" % (i+1))
 		game._read_note()
 		assert(game.note_overlay.visible and game.working,"note %d" % i)
 		game._close_note()
@@ -34,7 +36,7 @@ func run() -> void:
 	if "--preview" in OS.get_cmdline_user_args():
 		await create_timer(0.6).timeout
 		await RenderingServer.frame_post_draw
-		root.get_texture().get_image().save_png("res://../room_pipe.png")
+		Capture.save(root.get_texture().get_image(), "room_pipe.png")
 	assert(not pipe.inspect_network().success)
 	pipe.pieces[Vector2i(0,2)] = 3
 	pipe.pieces[Vector2i(1,2)] = 10

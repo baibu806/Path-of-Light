@@ -101,6 +101,8 @@ func _on_save() -> void:
 
 
 func _process(delta: float) -> void:
+	if not is_visible_in_tree():
+		return
 	t += delta
 	queue_redraw()
 

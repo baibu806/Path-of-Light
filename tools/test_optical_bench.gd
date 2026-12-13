@@ -1,5 +1,7 @@
 extends SceneTree
 
+const Capture := preload("res://tools/capture_output.gd")
+
 func _initialize() -> void:
 	run.call_deferred()
 
@@ -74,4 +76,4 @@ func preview(bench: Control, label: String) -> void:
 	bench.size = Vector2(724,724)
 	await process_frame
 	await RenderingServer.frame_post_draw
-	root.get_texture().get_image().save_png("res://../preview_" + label + ".png")
+	Capture.save(root.get_texture().get_image(), "preview_" + label + ".png")
