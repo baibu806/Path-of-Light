@@ -50,9 +50,15 @@ static func build_frames(original: SpriteFrames) -> SpriteFrames:
 		if frames.has_animation(name):
 			frames.clear(name)
 		var sheet: Texture2D = action_sheets[name]
-		for index in range(4):
-			frames.add_frame(name, _sheet_cell(sheet, index))
-		frames.set_animation_speed(name, 6.0)
+		# Hold the crouch, reach and recover using the authored action poses.
+		if name == &"repair_front":
+			for index in [0,1,2,1,2,3]:
+				frames.add_frame(name,_sheet_cell(sheet,index),1.25 if index == 1 else 1.0)
+			frames.set_animation_speed(name,9.0)
+		else:
+			for index in range(4):
+				frames.add_frame(name, _sheet_cell(sheet, index))
+			frames.set_animation_speed(name, 6.0)
 		frames.set_animation_loop(name, name == &"manual_front")
 	return frames
 

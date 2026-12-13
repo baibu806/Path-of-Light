@@ -453,9 +453,11 @@ func _start_game(state: Dictionary) -> void:
 	if is_instance_valid(game):
 		game.queue_free()
 	game = GAME_SCENE.instantiate()
+	game.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(game)
 	move_child(game, 0)
 	game.state_changed.connect(_write_save)
+	game.pause_requested.connect(_pause_game)
 	game.game_completed.connect(_show_ending)
 	menu_root.visible = false
 	await get_tree().process_frame
@@ -577,11 +579,3 @@ func _capture_shell(filename: String) -> void:
 	var image := get_viewport().get_texture().get_image()
 	image.save_png("res://docs/" + filename)
 	get_tree().quit()
-
-
-func _on_texture_button_pressed() -> void:
-	# 切换日志面板的显示/隐藏
-	$RepairLogPanel.visible = not $RepairLogPanel.visible
-	# 打开时刷新里面的文字
-	if $RepairLogPanel.visible:
-		$RepairLogPanel.refresh_log()

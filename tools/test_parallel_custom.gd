@@ -21,6 +21,8 @@ func run() -> void:
 	var saved: Dictionary = game.export_state()
 	game.import_state(saved)
 	assert(game._is_task_done(1, 1) and not game._is_task_done(1, 0))
+	var material := game.partial_repair_overlay.material as ShaderMaterial
+	assert(material.get_shader_parameter("task_reveal") == Vector4(0,1,0,0))
 	game._open_challenge(0)
 	assert(not game.challenge_art_overlay.pipe_network.visible and game.challenge_art.visible)
 	game._close_challenge()

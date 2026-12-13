@@ -8,7 +8,7 @@ func run() -> void:
 	root.add_child(puzzle)
 	puzzle.size = Vector2(724, 724)
 	puzzle.reset()
-	assert(puzzle.pipe_textures.size() == 4)
+	assert(puzzle.OUTLINES.size() == 4 and puzzle.ATLAS.get_width() == 2172)
 	assert(not puzzle.inspect_network().success)
 	# 智能朝向：放下弯管即自动对准接口，无需手动旋转。
 	_place(puzzle, 1, Vector2i(0, 0), 0)
@@ -31,7 +31,7 @@ func run() -> void:
 	quit()
 
 func _place(puzzle: Control, kind: int, cell: Vector2i, rotations: int) -> void:
-	var source := Vector2(150, 216 + kind * 93)
+	var source: Vector2 = puzzle.RACK[kind]
 	var destination := Vector2(270, 205) + Vector2(cell) * 105 + Vector2(52, 52)
 	_button(puzzle, source, MOUSE_BUTTON_LEFT, true)
 	_button(puzzle, destination, MOUSE_BUTTON_LEFT, false)
